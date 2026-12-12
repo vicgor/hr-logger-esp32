@@ -1,0 +1,57 @@
+// hr-logger-esp32: одновременная запись ЧСС и RR с нескольких BLE-датчиков.
+// Формат вывода совпадает с `hr-compare record`.
+#include <Arduino.h>
+#include <esp_timer.h>
+
+#include "app_config.h"
+#include "ble_central.h"
+#include "csv_row.h"
+#include "hrm.h"
+#include "sample.h"
+#include "storage.h"
+#include "wallclock.h"
+
+namespace {
+
+QueueHandle_t g_samples = nullptr;
+int64_t g_utc_at_boot_ms = 0;
+int64_t g_session_start_us = 0;
+uint32_t g_dropped = 0;
+
+void write_sample(const Sample& s) {
+  hrlog::HrmPacket pkt;
+  if (!hrlog::parse_hrm(s.data, s.len, pkt)) {
+    ++g_dropped;
+    return;
+  }
+  char line[192];
+  const size_t n = hrlog::format_csv_row(s.t_us - g_session_start_us,
+                                         hrlog::wall_time_ms(s.t_us, g_utc_at_boot_ms),
+                                         kSensors[s.slot].label, pkt, line, sizeof(line));
+  if (n > 0) storage::write_line(line, n);
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  delay(1500);  // время открыть монитор порта
+  Serial.println("# hr-logger-esp32");
+
+  g_utc_at_boot_ms = wallclock::sync_utc_at_boot_ms();
+  storage::begin();
+
+  g_samples = xQueueCreate(256, sizeof(Sample));
+  g_session_start_us = esp_timer_get_time();
+  ble_central::begin(g_samples);
+}
+
+void loop() {
+  ble_central::poll();
+  Sample s;
+  // Разбираем всё, что накопилось, не дольше 20 мс за проход
+  while (xQueueReceive(g_samples, &s, pdMS_TO_TICKS(20)) == pdTRUE) {
+    write_sample(s);
+  }
+  storage::poll();
+}
