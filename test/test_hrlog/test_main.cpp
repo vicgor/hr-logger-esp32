@@ -40,6 +40,77 @@ static void test_energy_expended_skipped() {
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, p.rr_ms[0]);
 }
 
+static void test_energy_expended_truncated() {
+  // Флаг Energy Expended есть, а байтов под него нет: пакет длиной 2–3 байта.
+  // Разбор не выходит за границу буфера, пульс берётся, RR нет.
+  HrmPacket p;
+  const uint8_t ee_only[] = {0x08, 60};
+  TEST_ASSERT_TRUE(parse_hrm(ee_only, sizeof(ee_only), p));
+  TEST_ASSERT_EQUAL_UINT16(60, p.hr);
+  TEST_ASSERT_EQUAL_UINT8(0, p.rr_count);
+
+  const uint8_t ee_half[] = {0x08, 61, 0x10};
+  TEST_ASSERT_TRUE(parse_hrm(ee_half, sizeof(ee_half), p));
+  TEST_ASSERT_EQUAL_UINT16(61, p.hr);
+  TEST_ASSERT_EQUAL_UINT8(0, p.rr_count);
+
+  // То же с флагом RR: байты после пульса не принимаются за RR
+  const uint8_t ee_rr[] = {0x18, 62, 0x10};
+  TEST_ASSERT_TRUE(parse_hrm(ee_rr, sizeof(ee_rr), p));
+  TEST_ASSERT_EQUAL_UINT16(62, p.hr);
+  TEST_ASSERT_EQUAL_UINT8(0, p.rr_count);
+
+  // Пульс 16 бит + Energy Expended без байтов: длина 3
+  const uint8_t hr16_ee[] = {0x09, 0x2C, 0x01};
+  TEST_ASSERT_TRUE(parse_hrm(hr16_ee, sizeof(hr16_ee), p));
+  TEST_ASSERT_EQUAL_UINT16(300, p.hr);
+  TEST_ASSERT_EQUAL_UINT8(0, p.rr_count);
+}
+
+static void test_rr_odd_tail_ignored() {
+  // Один полный RR (1024 -> 1000 мс) и лишний байт: хвост отбрасывается
+  const uint8_t data[] = {0x10, 60, 0x00, 0x04, 0x7F};
+  HrmPacket p;
+  TEST_ASSERT_TRUE(parse_hrm(data, sizeof(data), p));
+  TEST_ASSERT_EQUAL_UINT8(1, p.rr_count);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, p.rr_ms[0]);
+
+  // Только один байт RR: ни одного значения
+  const uint8_t one_byte[] = {0x10, 60, 0x00};
+  TEST_ASSERT_TRUE(parse_hrm(one_byte, sizeof(one_byte), p));
+  TEST_ASSERT_EQUAL_UINT8(0, p.rr_count);
+}
+
+static void test_rr_more_than_max() {
+  // 15 RR — столько помещается в Sample::data (32 байта) при пульсе 8 бит.
+  // Берутся первые kMaxRr, остальные отбрасываются.
+  constexpr size_t kRr = 15;
+  uint8_t data[2 + 2 * kRr];
+  data[0] = 0x10;
+  data[1] = 70;
+  for (size_t i = 0; i < kRr; ++i) {
+    const uint16_t raw = static_cast<uint16_t>(1024 + 64 * i);  // 1000 мс + 62,5 мс * i
+    data[2 + 2 * i] = static_cast<uint8_t>(raw & 0xFF);
+    data[3 + 2 * i] = static_cast<uint8_t>(raw >> 8);
+  }
+  static_assert(sizeof(data) == 32, "пакет должен совпадать с Sample::data");
+  HrmPacket p;
+  TEST_ASSERT_TRUE(parse_hrm(data, sizeof(data), p));
+  TEST_ASSERT_EQUAL_UINT8(kMaxRr, p.rr_count);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, p.rr_ms[0]);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f + 62.5f * (kMaxRr - 1), p.rr_ms[kMaxRr - 1]);
+
+  // Строка с kMaxRr RR и самой длинной меткой помещается в буфер loop() (192 байта)
+  char buf[192];
+  const size_t n = format_csv_row(359999999900LL, 1797066902483LL, "apple_watch", p, buf,
+                                  sizeof(buf));
+  TEST_ASSERT_GREATER_THAN(0, n);
+  TEST_ASSERT_EQUAL_STRING(
+      "359999.9999,2026-12-12T09:15:02.483+00:00,apple_watch,70,"
+      "1000.0;1062.5;1125.0;1187.5;1250.0;1312.5;1375.0;1437.5;1500.0,",
+      buf);
+}
+
 static void test_contact_lost() {
   const uint8_t data[] = {0x04, 0};
   HrmPacket p;
@@ -101,6 +172,9 @@ int main() {
   RUN_TEST(test_hr8_without_rr);
   RUN_TEST(test_hr16_contact_and_rr);
   RUN_TEST(test_energy_expended_skipped);
+  RUN_TEST(test_energy_expended_truncated);
+  RUN_TEST(test_rr_odd_tail_ignored);
+  RUN_TEST(test_rr_more_than_max);
   RUN_TEST(test_contact_lost);
   RUN_TEST(test_too_short);
   RUN_TEST(test_iso_time);
