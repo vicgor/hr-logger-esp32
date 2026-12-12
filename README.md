@@ -40,7 +40,7 @@ pio device monitor -e esp32s3 > session.csv   # запись через USB
 pio test -e native                  # тесты разбора и CSV на компьютере
 ```
 
-Если записываете через USB, удалите из `session.csv` служебные строки `#` командой `grep -v '^#' session.csv > clean.csv`. Затем запустите анализ:
+Если записываете через USB, оставьте в `session.csv` только заголовок и строки данных: `grep -E '^(t,|[0-9])' session.csv > clean.csv`. Фильтр убирает и служебные строки `#` прошивки, и сообщения самого `pio device monitor`. Затем запустите анализ:
 
 ```bash
 uv run --project ../hr-compare hr-compare analyze clean.csv --ref-label h10

@@ -16,7 +16,7 @@ jobs:
           path: ~/.platformio
           key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
       - name: Установка PlatformIO
-        run: uv tool install platformio
+        run: uv tool install platformio==6.2.0
       - name: Тесты (native)
         run: pio test -e native
       - name: Сборка прошивки (ESP32-S3)
