@@ -12,6 +12,8 @@ struct SensorSpec {
 
 // Датчик подключается, если объявляет Heart Rate Service (0x180D)
 // и совпадает по address (если задан), иначе по name_prefix.
+// Оставьте только датчики, которые реально участвуют в записи: пока хотя бы
+// один слот не подключён, регистратор продолжает фоновое сканирование.
 inline constexpr SensorSpec kSensors[] = {
     {"h10", "Polar H10", nullptr},
     {"verity", "Polar Sense", nullptr},
@@ -32,3 +34,13 @@ inline constexpr int kSdMiso = 13;
 
 // Как часто сбрасывать буфер файла на карту, мс.
 inline constexpr uint32_t kFlushIntervalMs = 1000;
+
+// Сканирование BLE, мс. Пока нет ни одного подключения, сканируем непрерывно
+// с почти полным окном. После первого подключения ищем остальные датчики
+// пачками kScanBurstMs через паузу kScanPauseMs и с узким окном, чтобы
+// сканирование не отнимало радио у уже подключённых датчиков.
+inline constexpr uint16_t kScanIntervalMs = 100;
+inline constexpr uint16_t kScanWindowSearchMs = 99;
+inline constexpr uint16_t kScanWindowBackgroundMs = 30;
+inline constexpr uint32_t kScanBurstMs = 5000;
+inline constexpr uint32_t kScanPauseMs = 10000;

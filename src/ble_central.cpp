@@ -9,6 +9,7 @@
 
 #include "app_config.h"
 #include "sample.h"
+#include "storage.h"
 
 namespace ble_central {
 namespace {
@@ -20,20 +21,28 @@ static_assert(kSensorCount <= CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
               "kSensors больше, чем CONFIG_BT_NIMBLE_MAX_CONNECTIONS");
 
 QueueHandle_t g_queue = nullptr;
-NimBLEClient* g_clients[kSensorCount] = {};
-volatile bool g_connected[kSensorCount] = {};
+// Пишется только из loop(), читается и задачей BLE.
+// Отдельного флага «подключён» нет: состояние берём у клиента, чтобы разрыв
+// в любой момент (в том числе во время subscribe) не оставлял слот занятым.
+NimBLEClient* volatile g_clients[kSensorCount] = {};
+uint32_t g_next_scan_ms = 0;  // когда можно начать следующую пачку сканирования
 
 // Найденный при сканировании кандидат; передаётся из задачи BLE в loop()
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 NimBLEAddress g_pending_addr;
 int g_pending_slot = -1;
 
+bool slot_connected(size_t i) {
+  NimBLEClient* client = g_clients[i];
+  return client != nullptr && client->isConnected();
+}
+
 int match_slot(const NimBLEAdvertisedDevice* dev) {
   if (!dev->isAdvertisingService(kHrService)) return -1;
   const std::string name = dev->getName();
   const std::string addr = dev->getAddress().toString();
   for (size_t i = 0; i < kSensorCount; ++i) {
-    if (g_connected[i]) continue;
+    if (slot_connected(i)) continue;
     const SensorSpec& s = kSensors[i];
     if (s.address != nullptr) {
       if (strcasecmp(addr.c_str(), s.address) == 0) return static_cast<int>(i);
@@ -49,8 +58,8 @@ int match_slot(const NimBLEAdvertisedDevice* dev) {
 class ScanCallbacks : public NimBLEScanCallbacks {
   void onResult(const NimBLEAdvertisedDevice* dev) override {
     if (!dev->isAdvertisingService(kHrService)) return;
-    Serial.printf("# scan: %s \"%s\" rssi=%d\n", dev->getAddress().toString().c_str(),
-                  dev->getName().c_str(), dev->getRSSI());
+    storage::log_event("# scan: %s \"%s\" rssi=%d", dev->getAddress().toString().c_str(),
+                       dev->getName().c_str(), dev->getRSSI());
     const int slot = match_slot(dev);
     if (slot < 0) return;
     portENTER_CRITICAL(&g_mux);
@@ -68,8 +77,7 @@ class ClientCallbacks : public NimBLEClientCallbacks {
   void onDisconnect(NimBLEClient* client, int reason) override {
     for (size_t i = 0; i < kSensorCount; ++i) {
       if (g_clients[i] == client) {
-        g_connected[i] = false;
-        Serial.printf("# disconnected: %s reason=%d\n", kSensors[i].label, reason);
+        storage::log_event("# disconnected: %s reason=%d", kSensors[i].label, reason);
       }
     }
   }
@@ -104,15 +112,23 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
     client->disconnect();
     return false;
   }
-  g_connected[slot] = true;
-  return true;
+  // Разрыв мог прийти уже после subscribe(): тогда сканирование для слота
+  // возобновится само, потому что slot_connected() вернёт false
+  return client->isConnected();
 }
 
 bool all_connected() {
   for (size_t i = 0; i < kSensorCount; ++i) {
-    if (!g_connected[i]) return false;
+    if (!slot_connected(i)) return false;
   }
   return true;
+}
+
+bool any_connected() {
+  for (size_t i = 0; i < kSensorCount; ++i) {
+    if (slot_connected(i)) return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -123,8 +139,8 @@ void begin(QueueHandle_t samples) {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setScanCallbacks(&g_scan_cb, false);
   scan->setActiveScan(true);
-  scan->setInterval(100);
-  scan->setWindow(99);
+  scan->setInterval(kScanIntervalMs);
+  scan->setWindow(kScanWindowSearchMs);
 }
 
 void poll() {
@@ -136,18 +152,31 @@ void poll() {
   g_pending_slot = -1;
   portEXIT_CRITICAL(&g_mux);
 
-  if (slot >= 0) {
+  if (slot >= 0 && !slot_connected(static_cast<size_t>(slot))) {
     const bool ok = connect_slot(static_cast<size_t>(slot), addr);
-    Serial.printf("# connect %s %s: %s\n", kSensors[slot].label, addr.toString().c_str(),
-                  ok ? "ok" : "failed");
+    storage::log_event("# connect %s %s: %s", kSensors[slot].label, addr.toString().c_str(),
+                       ok ? "ok" : "failed");
   }
 
   NimBLEScan* scan = NimBLEDevice::getScan();
-  if (!all_connected() && !scan->isScanning()) {
+  if (all_connected() || scan->isScanning()) return;
+
+  const uint32_t now = millis();
+  if (!any_connected()) {
+    // Ещё ничего не пишем: ищем непрерывно с почти полным окном
+    scan->setWindow(kScanWindowSearchMs);
     scan->start(0, false, true);  // 0 — без ограничения по времени
+    g_next_scan_ms = now;
+    return;
   }
+  // Уже есть подключения: радио нужно им, поэтому ищем остальных пачками
+  // с узким окном и паузами, чтобы не добавлять джиттер уведомлений
+  if (static_cast<int32_t>(now - g_next_scan_ms) < 0) return;
+  scan->setWindow(kScanWindowBackgroundMs);
+  scan->start(kScanBurstMs, false, true);
+  g_next_scan_ms = now + kScanBurstMs + kScanPauseMs;
 }
 
-bool is_connected(size_t slot) { return slot < kSensorCount && g_connected[slot]; }
+bool is_connected(size_t slot) { return slot < kSensorCount && slot_connected(slot); }
 
 }  // namespace ble_central
