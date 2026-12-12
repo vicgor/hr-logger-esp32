@@ -44,3 +44,10 @@ inline constexpr uint16_t kScanWindowSearchMs = 99;
 inline constexpr uint16_t kScanWindowBackgroundMs = 30;
 inline constexpr uint32_t kScanBurstMs = 5000;
 inline constexpr uint32_t kScanPauseMs = 10000;
+
+// Повторное подключение после неудачи: пауза удваивается от min до max, мс.
+inline constexpr uint32_t kConnectBackoffMinMs = 2000;
+inline constexpr uint32_t kConnectBackoffMaxMs = 60000;
+
+// Как часто выводить строку `# stats` со счётчиками потерь, мс.
+inline constexpr uint32_t kStatsIntervalMs = 60000;

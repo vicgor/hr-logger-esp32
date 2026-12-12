@@ -16,12 +16,13 @@ namespace {
 QueueHandle_t g_samples = nullptr;
 int64_t g_utc_at_boot_ms = 0;
 int64_t g_session_start_us = 0;
-uint32_t g_dropped = 0;
+uint32_t g_parse_errors = 0;  // пакеты короче минимального для 0x2A37
+uint32_t g_last_stats_ms = 0;
 
 void write_sample(const Sample& s) {
   hrlog::HrmPacket pkt;
   if (!hrlog::parse_hrm(s.data, s.len, pkt)) {
-    ++g_dropped;
+    ++g_parse_errors;
     return;
   }
   char line[192];
@@ -29,6 +30,18 @@ void write_sample(const Sample& s) {
                                          hrlog::wall_time_ms(s.t_us, g_utc_at_boot_ms),
                                          kSensors[s.slot].label, pkt, line, sizeof(line));
   if (n > 0) storage::write_line(line, n);
+}
+
+// Периодическая служебная строка: потери видны в длительной записи
+void report_stats() {
+  const uint32_t now = millis();
+  if (now - g_last_stats_ms < kStatsIntervalMs) return;
+  g_last_stats_ms = now;
+  const ble_central::Stats s = ble_central::stats();
+  storage::log_event("# stats: queue_dropped=%lu truncated=%lu parse_errors=%lu",
+                     static_cast<unsigned long>(s.queue_dropped),
+                     static_cast<unsigned long>(s.truncated),
+                     static_cast<unsigned long>(g_parse_errors));
 }
 
 }  // namespace
@@ -53,5 +66,6 @@ void loop() {
   while (xQueueReceive(g_samples, &s, pdMS_TO_TICKS(20)) == pdTRUE) {
     write_sample(s);
   }
+  report_stats();
   storage::poll();
 }
