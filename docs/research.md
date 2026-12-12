@@ -4,11 +4,10 @@
 
 ## Вывод
 
-> Уточнение после сборки скелета: в готовом Arduino-ядре ESP32-S3 `CONFIG_BT_CTRL_BLE_MAX_ACT=6`, поэтому на PlatformIO + Arduino доступно не больше 5 датчиков. Лимит 9 достижим только на ESP-IDF со своим `sdkconfig`.
-
 Вариант рабочий и простой по железу, если ограничиться Bluetooth LE:
 
-- ESP32-S3 держит до 9 одновременных BLE-подключений, этого хватает на 4–6 датчиков.
+- На PlatformIO + Arduino прошивка держит до 5 датчиков: готовое Arduino-ядро ESP32-S3 собрано с `CONFIG_BT_CTRL_BLE_MAX_ACT=6`, и одна «активность» уходит на сканирование. Этого хватает на H10, два оптических датчика и двое часов.
+- Сам чип поддерживает до 9 одновременных BLE-подключений, но этот предел доступен только на ESP-IDF со своим `sdkconfig`.
 - Часы удобно подключать через их режим трансляции пульса по BLE: у Garmin он встроен, на Apple Watch нужно стороннее приложение.
 - ANT+ без дополнительного модуля не получится.
 
@@ -18,13 +17,13 @@
 
 | Возможность | Состояние | Источник |
 |---|---|---|
-| BLE-подключений одновременно | до 9 (NimBLE и Bluedroid); всего 10 «активностей», включая сканирование | [ESP-IDF Multi-Connection Guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/ble/ble-multiconnection-guide.html), [Kconfig](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-reference/kconfig-reference.html) |
+| BLE-подключений одновременно | до 9 на ESP-IDF (NimBLE и Bluedroid); всего 10 «активностей», включая сканирование. В готовом Arduino-ядре — 5 (`BLE_MAX_ACT=6`) | [ESP-IDF Multi-Connection Guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/ble/ble-multiconnection-guide.html), [Kconfig](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-reference/kconfig-reference.html) |
 | Настройка | `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` (по умолчанию 3) и `BT_CTRL_BLE_MAX_ACT` | [Kconfig](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32s3/api-reference/kconfig-reference.html) |
 | Arduino-стек | NimBLE-Arduino поддерживает ESP32-S3, лимит подключений меняется в `nimconfig.h` | [NimBLE-Arduino](https://registry.platformio.org/libraries/h2zero/NimBLE-Arduino) |
 | Пример центрального устройства | `examples/bluetooth/nimble/blecent` | [ESP-IDF](https://github.com/espressif/esp-idf/tree/master/examples/bluetooth/nimble/blecent) |
 | ANT+ | встроенного нет: радио S3 умеет только Wi-Fi и BLE 5. Нужен USB-стик ANT+ (USB host) или модуль nRF24AP2 / nRF52 по UART | [smartfitness-bridge](https://github.com/hubwerk/smartfitness-bridge/blob/main/docs/hardware-decisions.md), [FreeFitness](https://github.com/tao-j/FreeFitness/blob/main/mcu/README.md) |
 
-Число подключений ограничено и памятью: каждый слот резервирует RAM ([Espressif](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/ble/ble-multiconnection-guide.html)). Если в прошивке включён Wi-Fi (синхронизация времени, выгрузка файлов), лучше заложить запас и проверить стабильность на 6 подключениях.
+Число подключений ограничено и памятью: каждый слот резервирует RAM ([Espressif](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/ble/ble-multiconnection-guide.html)). Если в прошивке включён Wi-Fi (синхронизация времени, выгрузка файлов), лучше заложить запас и проверить стабильность на всех 5 подключениях, а на ESP-IDF — на 6 и больше.
 
 ## Какие датчики и что с них можно получить
 
