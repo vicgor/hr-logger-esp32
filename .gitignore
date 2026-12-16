@@ -2,3 +2,10 @@
 .vscode/
 include/secrets.h
 *.csv
+
+logs/
+*.log
+
+.env
+.env.*
+!.env.example
