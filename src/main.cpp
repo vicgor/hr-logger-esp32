@@ -50,6 +50,14 @@ void setup() {
   Serial.begin(115200);
   delay(1500);  // время открыть монитор порта
   Serial.println("# hr-logger-esp32");
+  Serial.printf("# Flash: %u bytes\n", ESP.getFlashChipSize());
+  const uint32_t psram_size = ESP.getPsramSize();
+  if (psram_size > 0) {
+    Serial.printf("# PSRAM: %u bytes total, %u bytes free\n",
+                  psram_size, ESP.getFreePsram());
+  } else {
+    Serial.println("# PSRAM unavailable");
+  }
 
   g_utc_at_boot_ms = wallclock::sync_utc_at_boot_ms();
   storage::begin();
