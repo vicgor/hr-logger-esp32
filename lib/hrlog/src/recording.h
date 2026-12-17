@@ -20,6 +20,11 @@ struct LineWriter {
   }
 };
 
+// Reserve room for a possible separator after an interrupted USB write.
+inline bool diagnostic_fits(int available, size_t length, bool interrupted) {
+  return available > 0 && size_t(available) >= length + size_t(interrupted);
+}
+
 struct RecordingStats {
   SdState sd = SdState::Unavailable;
   uint32_t rows = 0, format_errors = 0;

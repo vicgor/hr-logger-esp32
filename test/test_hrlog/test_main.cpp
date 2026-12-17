@@ -483,12 +483,22 @@ static void test_sync_failure_preserves_checkpoint() {
 }
 
 static void test_reject_existing_session() {
-  // Existing executable path in the test working directory is not required.
+  // A pre-existing path must never be reused.
   TEST_ASSERT_EQUAL(-1, create_session("."));
+}
+
+static void test_diagnostic_capacity() {
+  TEST_ASSERT_FALSE(diagnostic_fits(-1, 96, false));
+  TEST_ASSERT_FALSE(diagnostic_fits(0, 96, false));
+  TEST_ASSERT_FALSE(diagnostic_fits(95, 96, false));
+  TEST_ASSERT_TRUE(diagnostic_fits(96, 96, false));
+  TEST_ASSERT_FALSE(diagnostic_fits(96, 96, true));
+  TEST_ASSERT_TRUE(diagnostic_fits(97, 96, true));
 }
 
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_diagnostic_capacity);
   RUN_TEST(test_sync_failure_preserves_checkpoint);
   RUN_TEST(test_reject_existing_session);
   RUN_TEST(test_disconnect_during_subscription);
