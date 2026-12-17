@@ -5,6 +5,21 @@
 namespace hrlog {
 enum class SdState : uint8_t { Unavailable, OpenFailed, Active, WriteFailed };
 
+// A short USB write may have sent a prefix without its line terminator.
+// Restore the boundary before sending any subsequent CSV or diagnostic line.
+struct LineWriter {
+  bool interrupted = false;
+
+  template <typename Write>
+  size_t send(const uint8_t* bytes, size_t length, Write write) {
+    constexpr uint8_t newline = '\n';
+    if (interrupted && write(&newline, 1) != 1) return 0;
+    const auto count = write(bytes, length);
+    interrupted = count != 0 && count != length;
+    return count;
+  }
+};
+
 struct RecordingStats {
   SdState sd = SdState::Unavailable;
   uint32_t rows = 0, format_errors = 0;

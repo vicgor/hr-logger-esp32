@@ -412,8 +412,30 @@ static void test_backoff_long_uptime() {
   TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, gap_ms(1, INT64_MAX));
 }
 
+static void test_usb_boundary_after_short_write() {
+  LineWriter usb;
+  uint8_t bytes[] = {'x','y','\n'};
+  char received[8]{};
+  size_t used = 0, limit = 1;
+  auto write = [&](const uint8_t* data, size_t n) {
+    if (n > limit) n = limit;
+    memcpy(received + used, data, n);
+    used += n;
+    return n;
+  };
+  TEST_ASSERT_EQUAL(1, usb.send(bytes, 3, write));
+  limit = 0;
+  TEST_ASSERT_EQUAL(0, usb.send(bytes, 3, write));
+  TEST_ASSERT_TRUE(usb.interrupted);
+  limit = 3;
+  TEST_ASSERT_EQUAL(3, usb.send(bytes, 3, write));
+  TEST_ASSERT_EQUAL_STRING("x\nxy\n", received);
+  TEST_ASSERT_FALSE(usb.interrupted);
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_usb_boundary_after_short_write);
   RUN_TEST(test_backoff_long_uptime);
   RUN_TEST(test_dashboard_fatal_error);
   RUN_TEST(test_dashboard_degraded);

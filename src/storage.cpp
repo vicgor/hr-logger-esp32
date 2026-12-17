@@ -8,6 +8,7 @@
 
 #include <cstdarg>
 #include <cstring>
+#include <string>
 
 #include "app_config.h"
 #include "csv_row.h"
@@ -31,13 +32,21 @@ hrlog::RecordingStats output;
 uint32_t g_last_flush_ms = 0;
 QueueHandle_t g_log_queue = nullptr;
 portMUX_TYPE g_log_mux = portMUX_INITIALIZER_UNLOCKED;
-volatile uint32_t g_log_dropped = 0;
+uint32_t g_log_dropped = 0;
 uint32_t g_log_dropped_reported = 0;
+
+hrlog::LineWriter usb;
+
+size_t send_usb(const uint8_t* bytes, size_t length) {
+  return usb.send(bytes, length, [](const uint8_t* data, size_t len) {
+    return Serial.write(data, len);
+  });
+}
 
 // Строка вместе с '\n' одним вызовом: в USB CDC и на карту
 void write_raw(const char* line, size_t len, bool header = false) {
   if (!header && !output.accept(len)) return;
-  static_assert(sizeof("t,wall_time,device,hr,rr_ms,contact") <= hrlog::kCsvCapacity);
+  static_assert(std::char_traits<char>::length(hrlog::kCsvHeader) < hrlog::kCsvCapacity);
   char buf[hrlog::kCsvCapacity];
   memcpy(buf, line, len);
   buf[len++] = '\n';
@@ -50,7 +59,7 @@ void write_raw(const char* line, size_t len, bool header = false) {
     }
   }
   const bool online = static_cast<bool>(Serial);
-  output.usb_result(online, online ? Serial.write(bytes, len) : 0, len, header);
+  output.usb_result(online, online ? send_usb(bytes, len) : 0, len, header);
 }
 
 void drain_log() {
@@ -59,16 +68,23 @@ void drain_log() {
   while (xQueueReceive(g_log_queue, &msg, 0) == pdTRUE) {
     if (!Serial) continue;
     const size_t len = strnlen(msg.text, sizeof(msg.text));
-    // Служебные строки — только в USB, формат CSV на карте не меняется
-    Serial.write(reinterpret_cast<const uint8_t*>(msg.text), len);
-    Serial.write('\n');
+    if (len == sizeof(msg.text)) continue;
+    msg.text[len] = '\n';  // log_event only enqueues NUL-terminated messages
+    if (send_usb(reinterpret_cast<const uint8_t*>(msg.text), len + 1) != len + 1) {
+      portENTER_CRITICAL(&g_log_mux);
+      ++g_log_dropped;
+      portEXIT_CRITICAL(&g_log_mux);
+    }
   }
   portENTER_CRITICAL(&g_log_mux);
   const uint32_t dropped = g_log_dropped;
   portEXIT_CRITICAL(&g_log_mux);
   if (dropped != g_log_dropped_reported) {
-    Serial.printf("# log: %lu messages dropped\n", static_cast<unsigned long>(dropped));
-    g_log_dropped_reported = dropped;
+    const int n = snprintf(msg.text, sizeof(msg.text), "# log: %lu messages dropped\n",
+                           static_cast<unsigned long>(dropped));
+    if (Serial && n > 0 && size_t(n) < sizeof(msg.text) &&
+        send_usb(reinterpret_cast<const uint8_t*>(msg.text), n) == size_t(n))
+      g_log_dropped_reported = dropped;
   }
 }
 
