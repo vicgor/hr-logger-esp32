@@ -433,8 +433,34 @@ static void test_usb_boundary_after_short_write() {
   TEST_ASSERT_FALSE(usb.interrupted);
 }
 
+static void test_disconnect_during_subscription() {
+  LinkState link;
+  link.begin();
+  link.cancel();
+  TEST_ASSERT_FALSE(link.confirm());
+  TEST_ASSERT_FALSE(link.active());
+  link.begin();
+  TEST_ASSERT_TRUE(link.confirm());
+  TEST_ASSERT_TRUE(link.active());
+  link.cancel();
+  TEST_ASSERT_FALSE(link.active());
+}
+
+static void test_duplicate_peer_reserved() {
+  const uint8_t bytes[6] = {2,0,0,0,0,0};
+  TEST_ASSERT_TRUE(address_from_le(bytes) == mac("00:00:00:00:00:02"));
+  constexpr SensorSpec spec[] = {{"a","H",nullptr},{"b","H",nullptr}};
+  Bindings<2> bindings;
+  bool free[] = {false,true};
+  bindings.subscribed(0, {1,0}, true);
+  TEST_ASSERT_EQUAL(-1, bindings.select(spec, {1,0}, "H", free));
+  TEST_ASSERT_EQUAL(1, bindings.select(spec, {2,0}, "H", free));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_disconnect_during_subscription);
+  RUN_TEST(test_duplicate_peer_reserved);
   RUN_TEST(test_usb_boundary_after_short_write);
   RUN_TEST(test_backoff_long_uptime);
   RUN_TEST(test_dashboard_fatal_error);

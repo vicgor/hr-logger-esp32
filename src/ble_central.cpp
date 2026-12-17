@@ -28,8 +28,7 @@ static_assert(kSensorCount <= CONFIG_BT_NIMBLE_MAX_CONNECTIONS,
 QueueHandle_t g_queue = nullptr;
 // Clients live for the session. A disconnect cancels an in-flight subscription.
 std::atomic<NimBLEClient*> g_clients[kSensorCount] = {};
-enum class Link : uint8_t { Idle, Connecting, Active };
-std::atomic<Link> g_link[kSensorCount] = {};
+hrlog::LinkState g_link[kSensorCount];
 int64_t g_next_scan_ms = 0;
 hrlog::Retry g_retry[kSensorCount];  // protected by g_mux
 
@@ -54,15 +53,14 @@ hrlog::Bindings<kSensorCount> g_bindings;
 uint32_t g_epoch = 0;  // odd while loop() handles a candidate, protected by g_mux
 
 hrlog::Peer identity(const NimBLEAddress& addr) {
-  return {hrlog::mac(addr.toString().c_str()), addr.getType()};
+  return {hrlog::address_from_le(addr.getBase()->val), addr.getType()};
 }
 
 bool slot_connected(size_t i) {
-  return g_link[i] == Link::Active;
+  return g_link[i].active();
 }
 
 int match_slot(const NimBLEAdvertisedDevice* dev, uint32_t& epoch) {
-  if (!dev->isAdvertisingService(kHrService)) return -1;
   const std::string name = dev->getName();
   const auto peer = identity(dev->getAddress());
   const int64_t now = esp_timer_get_time() / 1000;
@@ -103,7 +101,7 @@ class ClientCallbacks : public NimBLEClientCallbacks {
   void onDisconnect(NimBLEClient* client, int reason) override {
     for (size_t i = 0; i < kSensorCount; ++i) {
       if (g_clients[i] == client) {
-        g_link[i] = Link::Idle;
+        g_link[i].cancel();
         ++g_counters[i].disconnects;
         g_counters[i].last_reason = reason;
 #ifdef HR_DISPLAY
@@ -124,16 +122,14 @@ void on_notify(size_t slot, const uint8_t* data, size_t len) {
   const auto gap = hrlog::gap_ms(counters.previous_us, s.t_us);
   counters.previous_us = s.t_us;
   if (gap > counters.max_gap_ms) counters.max_gap_ms = gap;
-  if (g_link[slot] != Link::Active) {
+  if (len > sizeof(s.data)) ++g_truncated;
+  if (!g_link[slot].active()) {
     ++g_counters[slot].early;
     return;
   }
   s.slot = static_cast<uint8_t>(slot);
   s.original_len = static_cast<uint16_t>(len);
-  if (len > sizeof(s.data)) {
-    g_truncated.fetch_add(1, std::memory_order_relaxed);
-    len = sizeof(s.data);
-  }
+  if (len > sizeof(s.data)) len = sizeof(s.data);
   s.len = static_cast<uint8_t>(len);
   memcpy(s.data, data, s.len);
   // Очередь полна — пакет теряется, BLE не блокируем, но потерю считаем
@@ -156,9 +152,9 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
     client->setConnectTimeout(5000);
     g_clients[slot] = client;
   }
-  g_link[slot] = Link::Connecting;
+  g_link[slot].begin();
   if (!client->connect(addr)) {
-    g_link[slot] = Link::Idle;
+    g_link[slot].cancel();
     ++g_counters[slot].connect_failures;
     return false;
   }
@@ -169,7 +165,7 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
       !chr->subscribe(true, [slot](NimBLERemoteCharacteristic*, uint8_t* data, size_t len,
                                    bool) { on_notify(slot, data, len); }, true)) {
     ++g_counters[slot].subscribe_failures;
-    g_link[slot] = Link::Idle;
+    g_link[slot].cancel();
     client->disconnect();
     return false;
   }
@@ -180,8 +176,7 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
 #ifdef HR_DISPLAY
   dashboard::connection(slot, true);
 #endif
-  Link expected = Link::Connecting;
-  if (g_link[slot].compare_exchange_strong(expected, Link::Active)) return true;
+  if (g_link[slot].confirm()) return true;
 #ifdef HR_DISPLAY
   dashboard::connection(slot, false);
 #endif

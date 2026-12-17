@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -53,6 +54,28 @@ constexpr bool valid_sensors(const SensorSpec (&spec)[N]) {
     }
   }
   return true;
+}
+
+// The controller begins an attempt. A disconnect from the BLE task cancels
+// the attempt even if the controller has not returned from subscribe yet.
+class LinkState {
+  enum class Phase : uint8_t { Idle, Connecting, Active };
+  std::atomic<Phase> phase{Phase::Idle};
+
+ public:
+  void begin() { phase = Phase::Connecting; }
+  void cancel() { phase = Phase::Idle; }
+  bool active() const { return phase == Phase::Active; }
+  bool confirm() {
+    Phase expected = Phase::Connecting;
+    return phase.compare_exchange_strong(expected, Phase::Active);
+  }
+};
+
+inline uint64_t address_from_le(const uint8_t (&bytes)[6]) {
+  uint64_t value = 0;
+  for (int i = 5; i >= 0; --i) value = value * 256 + bytes[i];
+  return value;
 }
 
 struct Peer {

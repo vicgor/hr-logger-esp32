@@ -79,12 +79,13 @@ void drain_log() {
   portENTER_CRITICAL(&g_log_mux);
   const uint32_t dropped = g_log_dropped;
   portEXIT_CRITICAL(&g_log_mux);
-  if (dropped != g_log_dropped_reported) {
+  if (dropped != g_log_dropped_reported && Serial) {
     const int n = snprintf(msg.text, sizeof(msg.text), "# log: %lu messages dropped\n",
                            static_cast<unsigned long>(dropped));
-    if (Serial && n > 0 && size_t(n) < sizeof(msg.text) &&
-        send_usb(reinterpret_cast<const uint8_t*>(msg.text), n) == size_t(n))
-      g_log_dropped_reported = dropped;
+    // At most one attempt per change, even if the host stops draining.
+    g_log_dropped_reported = dropped;
+    if (n > 0 && size_t(n) < sizeof(msg.text))
+      send_usb(reinterpret_cast<const uint8_t*>(msg.text), n);
   }
 }
 
