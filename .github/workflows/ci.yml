@@ -28,3 +28,10 @@ jobs:
         run: pio run -e tft_test
       - name: Сборка регистратора с TFT
         run: pio run -e esp32s3_tft -e esp32s3_tft_trio
+      - name: Сборка с демонстрационной конфигурацией SNTP
+        run: |
+          project=$(mktemp -d)
+          git archive HEAD platformio.ini include/app_config.h include/secrets.example.h src lib/hrlog | tar -x -C "$project"
+          cd "$project"
+          cp include/secrets.example.h include/secrets.h
+          pio run -e esp32s3
