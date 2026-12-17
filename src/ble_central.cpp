@@ -41,6 +41,7 @@ uint32_t g_backoff_ms[kSensorCount] = {};
 std::atomic<uint32_t> g_queue_dropped{0};
 std::atomic<uint32_t> g_truncated{0};
 struct SensorCounters {
+  std::atomic<uint32_t> early{0};
   std::atomic<uint32_t> packets{0};
   std::atomic<uint32_t> subscriptions{0};
 };
@@ -50,6 +51,12 @@ SensorCounters g_counters[kSensorCount];
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 NimBLEAddress g_pending_addr;
 int g_pending_slot = -1;
+hrlog::Bindings<kSensorCount> g_bindings;
+std::atomic<bool> g_subscribed[kSensorCount] = {};
+
+hrlog::Peer identity(const NimBLEAddress& addr) {
+  return {hrlog::mac(addr.toString().c_str()), addr.getType()};
+}
 
 bool slot_connected(size_t i) {
   NimBLEClient* client = g_clients[i];
@@ -63,20 +70,15 @@ bool in_backoff(size_t i, uint32_t now) {
 int match_slot(const NimBLEAdvertisedDevice* dev) {
   if (!dev->isAdvertisingService(kHrService)) return -1;
   const std::string name = dev->getName();
-  const std::string addr = dev->getAddress().toString();
+  const auto peer = identity(dev->getAddress());
   const uint32_t now = millis();
-  for (size_t i = 0; i < kSensorCount; ++i) {
-    if (slot_connected(i) || in_backoff(i, now)) continue;
-    const SensorSpec& s = kSensors[i];
-    if (s.address != nullptr) {
-      if (strcasecmp(addr.c_str(), s.address) == 0) return static_cast<int>(i);
-      continue;
-    }
-    if (s.name_prefix != nullptr && name.rfind(s.name_prefix, 0) == 0) {
-      return static_cast<int>(i);
-    }
-  }
-  return -1;
+  bool available[kSensorCount];
+  for (size_t i = 0; i < kSensorCount; ++i)
+    available[i] = !slot_connected(i) && !in_backoff(i, now);
+  portENTER_CRITICAL(&g_mux);
+  const auto bindings = g_bindings;
+  portEXIT_CRITICAL(&g_mux);
+  return bindings.select(kSensors, peer, name.c_str(), available);
 }
 
 class ScanCallbacks : public NimBLEScanCallbacks {
@@ -105,6 +107,7 @@ class ClientCallbacks : public NimBLEClientCallbacks {
   void onDisconnect(NimBLEClient* client, int reason) override {
     for (size_t i = 0; i < kSensorCount; ++i) {
       if (g_clients[i] == client) {
+        g_subscribed[i] = false;
 #ifdef HR_DISPLAY
         dashboard::connection(i, false);
 #endif
@@ -118,6 +121,11 @@ void on_notify(size_t slot, const uint8_t* data, size_t len) {
   Sample s;
   s.t_us = esp_timer_get_time();  // единые часы для всех датчиков
   g_counters[slot].packets.fetch_add(1, std::memory_order_relaxed);
+  // NimBLE installs the callback before acknowledging the CCCD write.
+  if (!g_subscribed[slot]) {
+    ++g_counters[slot].early;
+    return;
+  }
   s.slot = static_cast<uint8_t>(slot);
   s.original_len = static_cast<uint16_t>(len);
   if (len > sizeof(s.data)) {
@@ -143,6 +151,7 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
     client->setConnectTimeout(5000);
     g_clients[slot] = client;
   }
+  g_subscribed[slot] = false;
   if (!client->connect(addr)) return false;
 #ifdef HR_DISPLAY
   dashboard::connection(slot, true);
@@ -155,13 +164,17 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
   NimBLERemoteService* svc = client->getService(kHrService);
   NimBLERemoteCharacteristic* chr = svc ? svc->getCharacteristic(kHrMeasurement) : nullptr;
   if (chr == nullptr || !chr->canNotify() ||
+      !chr->getDescriptor(NimBLEUUID(static_cast<uint16_t>(0x2902))) ||
       !chr->subscribe(true, [slot](NimBLERemoteCharacteristic*, uint8_t* data, size_t len,
-                                   bool) { on_notify(slot, data, len); })) {
+                                   bool) { on_notify(slot, data, len); }, true)) {
     client->disconnect();
     return false;
   }
-  // Разрыв мог прийти уже после subscribe(): тогда сканирование для слота
-  // возобновится само, потому что slot_connected() вернёт false
+  const auto peer = identity(addr);
+  portENTER_CRITICAL(&g_mux);
+  g_bindings.subscribed(slot, peer, true);
+  portEXIT_CRITICAL(&g_mux);
+  g_subscribed[slot] = true;
   return client->isConnected();
 }
 

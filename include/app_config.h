@@ -4,11 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
-struct SensorSpec {
-  const char* label;        // метка в колонке device (как в hr-compare)
-  const char* name_prefix;  // начало имени в рекламе BLE; nullptr — не проверять
-  const char* address;      // MAC "aa:bb:cc:dd:ee:ff"; nullptr — любой с подходящим именем
-};
+#include "sensors.h"
+using hrlog::SensorSpec;
 
 // Датчик подключается, если объявляет Heart Rate Service (0x180D)
 // и совпадает по address (если задан), иначе по name_prefix.
@@ -28,6 +25,7 @@ inline constexpr SensorSpec kSensors[] = {
     {"apple_watch", "heart-watch", nullptr},  // HeartCast, прямой режим
 #endif
 };
+static_assert(hrlog::valid_sensors(kSensors), "Invalid or duplicate sensor configuration");
 inline constexpr size_t kSensorCount = sizeof(kSensors) / sizeof(kSensors[0]);
 
 // microSD по SPI. Значения по умолчанию — для модуля на свободных выводах

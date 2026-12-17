@@ -5,6 +5,7 @@
 #include "csv_row.h"
 #include "hrm.h"
 #include "recording.h"
+#include "sensors.h"
 #include "session_path.h"
 
 using namespace hrlog;
@@ -271,8 +272,48 @@ static void test_output_failures() {
   TEST_ASSERT_EQUAL(1, w.usb_rows);
 }
 
+static void test_sensor_config() {
+  constexpr SensorSpec duplicate[] = {{"x","a",nullptr},{"x","b",nullptr}};
+  constexpr SensorSpec missing[] = {{"x","",nullptr}};
+  constexpr SensorSpec same[] = {{"a",nullptr,"aa:00:00:00:00:00"},
+                                 {"b",nullptr,"AA:00:00:00:00:00"}};
+  TEST_ASSERT_FALSE(valid_sensors(duplicate));
+  TEST_ASSERT_FALSE(valid_sensors(missing));
+  TEST_ASSERT_FALSE(valid_sensors(same));
+  TEST_ASSERT_FALSE(valid_label(""));
+  TEST_ASSERT_FALSE(valid_label("a,b"));
+  TEST_ASSERT_FALSE(valid_label("a\nb"));
+  TEST_ASSERT_FALSE(valid_label("1234567890123456"));
+  TEST_ASSERT_TRUE(mac("bad") == kInvalidMac);
+}
+
+static void test_session_binding() {
+  constexpr SensorSpec spec[] = {{"a","H",nullptr},{"b","H","00:00:00:00:00:02"}};
+  static_assert(valid_sensors(spec));
+  Bindings<2> bindings;
+  bool free[] = {true,true};
+  Peer first{1,0}, other{3,0};
+  TEST_ASSERT_EQUAL(1, bindings.select(spec, {2,1}, "H", free));
+  TEST_ASSERT_EQUAL(0, bindings.select(spec, first, "H1", free));
+  bindings.subscribed(0, first, false);
+  TEST_ASSERT_EQUAL(0, bindings.select(spec, other, "H2", free));
+  bindings.subscribed(0, first, true);
+  free[0] = false;
+  TEST_ASSERT_EQUAL(-1, bindings.select(spec, first, "H", free));
+  free[0] = true;
+  TEST_ASSERT_EQUAL(0, bindings.select(spec, first, "", free));
+  TEST_ASSERT_EQUAL(-1, bindings.select(spec, other, "H", free));
+  TEST_ASSERT_EQUAL(-1, bindings.select(spec, {1,1}, "H", free));
+  bindings.subscribed(1, {2,0}, true);
+  TEST_ASSERT_EQUAL(-1, bindings.select(spec, {2,1}, "H", free));
+  bindings = Bindings<2>{};
+  TEST_ASSERT_EQUAL(0, bindings.select(spec, other, "H", free));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_sensor_config);
+  RUN_TEST(test_session_binding);
   RUN_TEST(test_csv_boundary);
   RUN_TEST(test_output_failures);
   RUN_TEST(test_payload_limits);
