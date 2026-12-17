@@ -13,6 +13,7 @@
 #include "app_config.h"
 #include "csv_row.h"
 #include "session_path.h"
+#include "session_file.h"
 
 namespace storage {
 namespace {
@@ -21,7 +22,8 @@ struct LogLine {
   char text[96];
 };
 
-File g_file;
+constexpr char kMount[] = "/sd";
+int g_fd = -1;
 #ifdef HR_DISPLAY
 SPIClass sd_bus(HSPI);  // FSPI belongs to TFT_eSPI.
 #else
@@ -43,6 +45,22 @@ size_t send_usb(const uint8_t* bytes, size_t length) {
   });
 }
 
+void stop_sd(const char* operation) {
+  ::close(g_fd);
+  g_fd = -1;
+  log_event("# sd: %s failed, logging to USB only", operation);
+}
+
+void sync_sd(bool header = false) {
+  if (!has_sd()) return;
+  const uint32_t now = millis();
+  if (!header && (output.sd_rows == output.sd_synced ||
+                  now - g_last_flush_ms < kFlushIntervalMs)) return;
+  output.sync_result(::fsync(g_fd) == 0);
+  g_last_flush_ms = now;
+  if (!has_sd()) stop_sd("sync");
+}
+
 // Строка вместе с '\n' одним вызовом: в USB CDC и на карту
 void write_raw(const char* line, size_t len, bool header = false) {
   if (!header && !output.accept(len)) return;
@@ -52,11 +70,10 @@ void write_raw(const char* line, size_t len, bool header = false) {
   buf[len++] = '\n';
   const auto* bytes = reinterpret_cast<const uint8_t*>(buf);
   if (has_sd()) {
-    output.sd_result(g_file.write(bytes, len), len, header);
-    if (!has_sd()) {
-      g_file.close();
-      log_event("# sd: write failed, logging to USB only");
-    }
+    const auto count = ::write(g_fd, bytes, len);
+    output.sd_result(count < 0 ? 0 : size_t(count), len, header);
+    if (!has_sd()) stop_sd("write");
+    else sync_sd(header);
   }
   const bool online = static_cast<bool>(Serial);
   output.usb_result(online, online ? send_usb(bytes, len) : 0, len, header);
@@ -95,19 +112,15 @@ void begin() {
   g_log_queue = xQueueCreate(32, sizeof(LogLine));
   if (!g_log_queue) Serial.println("# log: event queue unavailable");
   sd_bus.begin(kSdSck, kSdMiso, kSdMosi, kSdCs);
-  if (SD.begin(kSdCs, sd_bus)) {
+  if (SD.begin(kSdCs, sd_bus, 4000000, kMount)) {
     output.sd = SdState::OpenFailed;
     char name[16];
     if (hrlog::next_session_path(name, [](const char* path) { return SD.exists(path); })) {
-      // Append mode protects existing bytes even if a directory lookup failed.
-      g_file = SD.open(name, FILE_APPEND);
-      if (g_file && g_file.size() != 0) {
-        g_file.close();
-        log_event("# sd: nonempty session file, logging to USB only");
-      } else {
-        if (g_file) output.sd = SdState::Active;
-        log_event("# sd: %s", has_sd() ? name : "open failed");
-      }
+      char path[sizeof(kMount) + sizeof(name)];
+      const int n = snprintf(path, sizeof(path), "%s%s", kMount, name);
+      if (n > 0 && size_t(n) < sizeof(path)) g_fd = hrlog::create_session(path);
+      if (g_fd >= 0) output.sd = SdState::Active;
+      log_event("# sd: %s", has_sd() ? name : "open failed");
     } else {
       log_event("# sd: no free session name, logging to USB only");
     }
@@ -137,13 +150,8 @@ void log_event(const char* fmt, ...) {
 }
 
 void poll() {
+  sync_sd();
   drain_log();
-  if (!has_sd()) return;
-  const uint32_t now = millis();
-  if (now - g_last_flush_ms >= kFlushIntervalMs) {
-    g_file.flush();
-    g_last_flush_ms = now;
-  }
 }
 
 bool has_sd() { return output.sd == SdState::Active; }

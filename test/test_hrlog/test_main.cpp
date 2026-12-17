@@ -9,6 +9,7 @@
 #include "sensors.h"
 #include "retry.h"
 #include "session_path.h"
+#include "session_file.h"
 
 using namespace hrlog;
 
@@ -457,8 +458,39 @@ static void test_duplicate_peer_reserved() {
   TEST_ASSERT_EQUAL(1, bindings.select(spec, {2,0}, "H", free));
 }
 
+static void test_sync_failure_preserves_checkpoint() {
+  RecordingStats w;
+  w.sd = SdState::Active;
+  w.sd_result(12, 12, true);
+  w.sync_result(true);
+  TEST_ASSERT_EQUAL(0, w.sd_synced);
+  w.sd_result(12, 12, false);
+  w.sync_result(true);
+  w.sd_result(10, 10, false);
+  w.sync_result(false);
+  TEST_ASSERT_EQUAL(2, w.sd_rows);
+  TEST_ASSERT_EQUAL(1, w.sd_synced);
+  TEST_ASSERT_EQUAL(1, w.sd_errors);
+  TEST_ASSERT_EQUAL(1, w.sync_errors);
+  TEST_ASSERT_TRUE(w.sd == SdState::WriteFailed);
+  w.usb_result(true, 10, 10, false);
+  TEST_ASSERT_EQUAL(1, w.usb_rows);
+  Recorder model;
+  model.startup = Startup::Ready;
+  model.update(w);
+  TEST_ASSERT_EQUAL_STRING("WARN", model.title());
+  TEST_ASSERT_EQUAL_STRING("SD ERROR", model.output());
+}
+
+static void test_reject_existing_session() {
+  // Existing executable path in the test working directory is not required.
+  TEST_ASSERT_EQUAL(-1, create_session("."));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_sync_failure_preserves_checkpoint);
+  RUN_TEST(test_reject_existing_session);
   RUN_TEST(test_disconnect_during_subscription);
   RUN_TEST(test_duplicate_peer_reserved);
   RUN_TEST(test_usb_boundary_after_short_write);

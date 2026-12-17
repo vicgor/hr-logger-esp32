@@ -61,6 +61,8 @@ void report_stats() {
                      (unsigned long)w.format_errors);
   storage::log_event("# sd: rows=%lu errors=%lu", (unsigned long)w.sd_rows,
                      (unsigned long)w.sd_errors);
+  storage::log_event("# sync: rows=%lu errors=%lu", (unsigned long)w.sd_synced,
+                     (unsigned long)w.sync_errors);
   storage::log_event("# usb: rows=%lu short_writes=%lu offline=%lu", (unsigned long)w.usb_rows,
                      (unsigned long)w.usb_short, (unsigned long)w.usb_offline);
   const auto elapsed = (esp_timer_get_time() - g_session_start_us) / 1000000;

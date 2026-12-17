@@ -24,6 +24,7 @@ struct RecordingStats {
   SdState sd = SdState::Unavailable;
   uint32_t rows = 0, format_errors = 0;
   uint32_t sd_rows = 0, sd_errors = 0;
+  uint32_t sd_synced = 0, sync_errors = 0;
   uint32_t usb_rows = 0, usb_short = 0, usb_offline = 0;
   bool usb_ok = false;
 
@@ -42,6 +43,16 @@ struct RecordingStats {
       sd = SdState::WriteFailed;
     } else if (!header) {
       ++sd_rows;
+    }
+  }
+
+  void sync_result(bool ok) {
+    if (ok) {
+      sd_synced = sd_rows;
+    } else {
+      ++sync_errors;
+      ++sd_errors;
+      sd = SdState::WriteFailed;
     }
   }
 
