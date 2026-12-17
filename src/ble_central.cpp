@@ -119,6 +119,7 @@ void on_notify(size_t slot, const uint8_t* data, size_t len) {
   s.t_us = esp_timer_get_time();  // единые часы для всех датчиков
   g_counters[slot].packets.fetch_add(1, std::memory_order_relaxed);
   s.slot = static_cast<uint8_t>(slot);
+  s.original_len = static_cast<uint16_t>(len);
   if (len > sizeof(s.data)) {
     g_truncated.fetch_add(1, std::memory_order_relaxed);
     len = sizeof(s.data);

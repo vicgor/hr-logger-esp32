@@ -84,7 +84,7 @@ static void test_rr_odd_tail_ignored() {
 
 static void test_rr_more_than_max() {
   // 15 RR — столько помещается в Sample::data (32 байта) при пульсе 8 бит.
-  // Берутся первые kMaxRr, остальные отбрасываются.
+  // All complete intervals must survive serialization.
   constexpr size_t kRr = 15;
   uint8_t data[2 + 2 * kRr];
   data[0] = 0x10;
@@ -101,14 +101,15 @@ static void test_rr_more_than_max() {
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, p.rr_ms[0]);
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f + 62.5f * (kMaxRr - 1), p.rr_ms[kMaxRr - 1]);
 
-  // Строка с kMaxRr RR и самой длинной меткой помещается в буфер write_sample() (192 байта)
-  char buf[192];
+  TEST_ASSERT_EQUAL(15, p.rr_count);
+  TEST_ASSERT_FALSE(p.partial);
+  char buf[kCsvCapacity];
   const size_t n = format_csv_row(359999999900LL, 1797066902483LL, "apple_watch", p, buf,
                                   sizeof(buf));
   TEST_ASSERT_GREATER_THAN(0, n);
   TEST_ASSERT_EQUAL_STRING(
       "359999.9999,2026-12-12T09:15:02.483+00:00,apple_watch,70,"
-      "1000.0;1062.5;1125.0;1187.5;1250.0;1312.5;1375.0;1437.5;1500.0,",
+      "1000.0;1062.5;1125.0;1187.5;1250.0;1312.5;1375.0;1437.5;1500.0;1562.5;1625.0;1687.5;1750.0;1812.5;1875.0,",
       buf);
 }
 
@@ -187,8 +188,49 @@ static void test_session_path_full() {
   TEST_ASSERT_EQUAL_STRING("", path);
 }
 
+static void test_payload_limits() {
+  uint8_t data[36] = {0x10, 70};
+  HrmPacket p;
+  for (int n = 9; n <= 10; ++n) {
+    TEST_ASSERT_TRUE(parse_hrm(data, 2 + 2 * n, p));
+    TEST_ASSERT_EQUAL(n, p.rr_count);
+    TEST_ASSERT_FALSE(p.partial);
+  }
+  TEST_ASSERT_TRUE(parse_hrm(data, sizeof(data), p));
+  TEST_ASSERT_TRUE(p.partial);
+  TEST_ASSERT_EQUAL(2, p.rr_dropped);
+  data[0] = 0x11;
+  data[1] = data[2] = 255;
+  TEST_ASSERT_TRUE(parse_hrm(data, 31, p));
+  TEST_ASSERT_EQUAL(65535, p.hr);
+  TEST_ASSERT_EQUAL(14, p.rr_count);
+  TEST_ASSERT_FALSE(p.partial);
+  TEST_ASSERT_TRUE(parse_hrm(data, 32, p, 33));
+  TEST_ASSERT_EQUAL(1, p.rr_dropped);
+  data[0] = 0x19;
+  data[7] = data[8] = 255;
+  TEST_ASSERT_TRUE(parse_hrm(data, 9, p));
+  TEST_ASSERT_EQUAL(2, p.rr_count);
+  char line[kCsvCapacity];
+  TEST_ASSERT_TRUE(format_csv_row(0, 0, "x", p, line, sizeof(line)));
+  TEST_ASSERT_EQUAL_STRING("0.0000,,x,65535,0.0;63999.0,", line);
+}
+
+static void test_partial_fields() {
+  const uint8_t data[][3] = {{8,60}, {16,60,0}, {24,62,16}, {16,60}};
+  HrmPacket p;
+  for (unsigned i = 0; i < 4; ++i) {
+    TEST_ASSERT_TRUE(parse_hrm(data[i], i == 0 || i == 3 ? 2 : 3, p));
+    TEST_ASSERT_TRUE(p.partial);
+    TEST_ASSERT_EQUAL(0, p.rr_count);
+    TEST_ASSERT_EQUAL(0, p.rr_dropped);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_payload_limits);
+  RUN_TEST(test_partial_fields);
   RUN_TEST(test_session_path_first_gap);
   RUN_TEST(test_session_path_full);
   RUN_TEST(test_hr8_without_rr);

@@ -9,6 +9,8 @@
 
 namespace hrlog {
 
+// Includes space for the terminating NUL or wire newline.
+constexpr size_t kCsvCapacity = 256;
 constexpr const char* kCsvHeader = "t,wall_time,device,hr,rr_ms,contact";
 
 // Время UTC в мс с эпохи Unix для момента t_us (монотонный таймер, мкс).

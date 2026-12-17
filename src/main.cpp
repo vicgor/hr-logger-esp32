@@ -22,18 +22,22 @@ QueueHandle_t g_samples = nullptr;
 int64_t g_utc_at_boot_ms = 0;
 int64_t g_session_start_us = 0;
 uint32_t g_parse_errors = 0;  // пакеты короче минимального для 0x2A37
+uint32_t g_partial_packets = 0;
+uint32_t g_rr_dropped = 0;
 uint32_t g_last_stats_ms = 0;
 
 void write_sample(const Sample& s) {
   hrlog::HrmPacket pkt;
-  if (!hrlog::parse_hrm(s.data, s.len, pkt)) {
+  if (!hrlog::parse_hrm(s.data, s.len, pkt, s.original_len)) {
     ++g_parse_errors;
     return;
   }
+  g_partial_packets += pkt.partial;
+  g_rr_dropped += pkt.rr_dropped;
 #ifdef HR_DISPLAY
   dashboard::measurement(s.slot, s.t_us, pkt);
 #endif
-  char line[192];
+  char line[hrlog::kCsvCapacity];
   const size_t n = hrlog::format_csv_row(s.t_us - g_session_start_us,
                                          hrlog::wall_time_ms(s.t_us, g_utc_at_boot_ms),
                                          kSensors[s.slot].label, pkt, line, sizeof(line));
@@ -50,6 +54,8 @@ void report_stats() {
                      static_cast<unsigned long>(s.queue_dropped),
                      static_cast<unsigned long>(s.truncated),
                      static_cast<unsigned long>(g_parse_errors));
+  storage::log_event("# rr: dropped=%lu partial=%lu", (unsigned long)g_rr_dropped,
+                     (unsigned long)g_partial_packets);
   const auto elapsed = (esp_timer_get_time() - g_session_start_us) / 1000000;
   storage::log_event("# heap: free=%lu min_free=%lu t_s=%lu",
                      static_cast<unsigned long>(ESP.getFreeHeap()),
