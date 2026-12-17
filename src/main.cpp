@@ -2,6 +2,8 @@
 // Формат вывода совпадает с `hr-compare record`.
 #include <Arduino.h>
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include "app_config.h"
 #include "ble_central.h"
@@ -10,6 +12,9 @@
 #include "sample.h"
 #include "storage.h"
 #include "wallclock.h"
+#ifdef HR_DISPLAY
+#include "dashboard.h"
+#endif
 
 namespace {
 
@@ -25,6 +30,9 @@ void write_sample(const Sample& s) {
     ++g_parse_errors;
     return;
   }
+#ifdef HR_DISPLAY
+  dashboard::measurement(s.slot, s.t_us, pkt);
+#endif
   char line[192];
   const size_t n = hrlog::format_csv_row(s.t_us - g_session_start_us,
                                          hrlog::wall_time_ms(s.t_us, g_utc_at_boot_ms),
@@ -32,7 +40,7 @@ void write_sample(const Sample& s) {
   if (n > 0) storage::write_line(line, n);
 }
 
-// Периодическая служебная строка: потери видны в длительной записи
+// Periodic USB diagnostics. Keep the existing stats line for log parsers.
 void report_stats() {
   const uint32_t now = millis();
   if (now - g_last_stats_ms < kStatsIntervalMs) return;
@@ -42,7 +50,36 @@ void report_stats() {
                      static_cast<unsigned long>(s.queue_dropped),
                      static_cast<unsigned long>(s.truncated),
                      static_cast<unsigned long>(g_parse_errors));
+  const auto elapsed = (esp_timer_get_time() - g_session_start_us) / 1000000;
+  storage::log_event("# heap: free=%lu min_free=%lu t_s=%lu",
+                     static_cast<unsigned long>(ESP.getFreeHeap()),
+                     static_cast<unsigned long>(ESP.getMinFreeHeap()),
+                     static_cast<unsigned long>(elapsed));
+  for (size_t i = 0; i < kSensorCount; ++i) {
+    const auto sensor = ble_central::sensor_stats(i);
+    storage::log_event("# sensor: %s packets=%lu reconnects=%lu", kSensors[i].label,
+                       static_cast<unsigned long>(sensor.packets),
+                       static_cast<unsigned long>(sensor.reconnects));
+  }
 }
+
+// После setup() только эта задача пишет в Serial и на карту.
+void writer_task(void*) {
+  for (;;) {
+    Sample s;
+    if (xQueueReceive(g_samples, &s, pdMS_TO_TICKS(20)) == pdTRUE) {
+      write_sample(s);
+    }
+    // Не ждём опустошения очереди для сброса файла.
+    report_stats();
+    storage::poll();
+#ifdef HR_DISPLAY
+    dashboard::status(g_parse_errors, storage::has_sd());
+#endif
+  }
+}
+
+bool g_ready = false;
 
 }  // namespace
 
@@ -60,21 +97,31 @@ void setup() {
   }
 
   g_utc_at_boot_ms = wallclock::sync_utc_at_boot_ms();
+#ifdef HR_DISPLAY
+  // Keep the touch controller deselected while the logger is running.
+  pinMode(1, OUTPUT);
+  digitalWrite(1, HIGH);
+#endif
   storage::begin();
 
   g_samples = xQueueCreate(256, sizeof(Sample));
+  if (g_samples == nullptr) {
+    Serial.println("# fatal: sample queue allocation failed");
+    return;
+  }
   g_session_start_us = esp_timer_get_time();
-  ble_central::begin(g_samples);
+#ifdef HR_DISPLAY
+  dashboard::begin(g_session_start_us);
+#endif
+  if (xTaskCreate(writer_task, "hr_writer", 8192, nullptr, 1, nullptr) != pdPASS) {
+    Serial.println("# fatal: writer task allocation failed");
+    return;
+  }
+  g_ready = ble_central::begin(g_samples);
+  if (!g_ready) storage::log_event("# fatal: BLE init failed");
 }
 
 void loop() {
-  ble_central::poll();
-  Sample s;
-  // Разбираем пакеты, пока они приходят. 20 мс — ожидание каждого следующего
-  // пакета, а не длительность прохода: цикл выходит, когда очередь пуста 20 мс
-  while (xQueueReceive(g_samples, &s, pdMS_TO_TICKS(20)) == pdTRUE) {
-    write_sample(s);
-  }
-  report_stats();
-  storage::poll();
+  if (g_ready) ble_central::poll();
+  delay(20);
 }

@@ -24,3 +24,7 @@ jobs:
         run: pio test -e native
       - name: Сборка прошивки (ESP32-S3)
         run: pio run -e esp32s3
+      - name: Сборка теста TFT и сенсора
+        run: pio run -e tft_test
+      - name: Сборка регистратора с TFT
+        run: pio run -e esp32s3_tft -e esp32s3_tft_trio

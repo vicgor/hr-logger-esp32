@@ -4,6 +4,7 @@
 
 #include "csv_row.h"
 #include "hrm.h"
+#include "session_path.h"
 
 using namespace hrlog;
 
@@ -100,7 +101,7 @@ static void test_rr_more_than_max() {
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, p.rr_ms[0]);
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f + 62.5f * (kMaxRr - 1), p.rr_ms[kMaxRr - 1]);
 
-  // Строка с kMaxRr RR и самой длинной меткой помещается в буфер loop() (192 байта)
+  // Строка с kMaxRr RR и самой длинной меткой помещается в буфер write_sample() (192 байта)
   char buf[192];
   const size_t n = format_csv_row(359999999900LL, 1797066902483LL, "apple_watch", p, buf,
                                   sizeof(buf));
@@ -167,8 +168,29 @@ static void test_wall_time() {
   TEST_ASSERT_EQUAL_INT64(1005000, wall_time_ms(5000000, 1000000));
 }
 
+static void test_session_path_first_gap() {
+  char path[16];
+  TEST_ASSERT_TRUE(next_session_path(path, [](const char* p) {
+    return std::strcmp(p, "/hr_0002.csv") != 0;
+  }));
+  TEST_ASSERT_EQUAL_STRING("/hr_0002.csv", path);
+}
+
+static void test_session_path_full() {
+  char path[16];
+  int checked = 0;
+  TEST_ASSERT_FALSE(next_session_path(path, [&](const char*) {
+    ++checked;
+    return true;
+  }));
+  TEST_ASSERT_EQUAL_INT(9999, checked);
+  TEST_ASSERT_EQUAL_STRING("", path);
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_session_path_first_gap);
+  RUN_TEST(test_session_path_full);
   RUN_TEST(test_hr8_without_rr);
   RUN_TEST(test_hr16_contact_and_rr);
   RUN_TEST(test_energy_expended_skipped);

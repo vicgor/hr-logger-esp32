@@ -11,6 +11,9 @@
 #include "app_config.h"
 #include "sample.h"
 #include "storage.h"
+#ifdef HR_DISPLAY
+#include "dashboard.h"
+#endif
 
 namespace ble_central {
 namespace {
@@ -25,18 +28,23 @@ QueueHandle_t g_queue = nullptr;
 // Пишется только из loop(), читается и задачей BLE.
 // Отдельного флага «подключён» нет: состояние берём у клиента, чтобы разрыв
 // в любой момент (в том числе во время subscribe) не оставлял слот занятым.
-NimBLEClient* volatile g_clients[kSensorCount] = {};
+std::atomic<NimBLEClient*> g_clients[kSensorCount] = {};
 uint32_t g_next_scan_ms = 0;  // когда можно начать следующую пачку сканирования
 
 // Backoff после неудачного подключения: пока не наступит g_retry_at_ms,
 // слот не выбирается при сканировании и не мешает остальным датчикам.
 // g_retry_at_ms пишет loop(), читает задача BLE; g_backoff_ms — только loop().
-volatile uint32_t g_retry_at_ms[kSensorCount] = {};
+std::atomic<uint32_t> g_retry_at_ms[kSensorCount] = {};
 uint32_t g_backoff_ms[kSensorCount] = {};
 
-// Счётчики потерь: увеличивает задача BLE, читает loop()
+// Счётчики потерь: увеличивает задача BLE, читает hr_writer
 std::atomic<uint32_t> g_queue_dropped{0};
 std::atomic<uint32_t> g_truncated{0};
+struct SensorCounters {
+  std::atomic<uint32_t> packets{0};
+  std::atomic<uint32_t> subscriptions{0};
+};
+SensorCounters g_counters[kSensorCount];
 
 // Найденный при сканировании кандидат; передаётся из задачи BLE в loop()
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -74,9 +82,9 @@ int match_slot(const NimBLEAdvertisedDevice* dev) {
 class ScanCallbacks : public NimBLEScanCallbacks {
   void onResult(const NimBLEAdvertisedDevice* dev) override {
     if (!dev->isAdvertisingService(kHrService)) return;
-    storage::log_event("# scan: %s \"%s\" rssi=%d", dev->getAddress().toString().c_str(),
-                       dev->getName().c_str(), dev->getRSSI());
     const int slot = match_slot(dev);
+    storage::log_event("# scan: %s rssi=%d", slot < 0 ? "-" : kSensors[slot].label,
+                       dev->getRSSI());
     if (slot < 0) return;
     // Копия адреса до stop(): stop() может очистить результаты сканирования
     const NimBLEAddress addr = dev->getAddress();
@@ -97,6 +105,9 @@ class ClientCallbacks : public NimBLEClientCallbacks {
   void onDisconnect(NimBLEClient* client, int reason) override {
     for (size_t i = 0; i < kSensorCount; ++i) {
       if (g_clients[i] == client) {
+#ifdef HR_DISPLAY
+        dashboard::connection(i, false);
+#endif
         storage::log_event("# disconnected: %s reason=%d", kSensors[i].label, reason);
       }
     }
@@ -106,6 +117,7 @@ class ClientCallbacks : public NimBLEClientCallbacks {
 void on_notify(size_t slot, const uint8_t* data, size_t len) {
   Sample s;
   s.t_us = esp_timer_get_time();  // единые часы для всех датчиков
+  g_counters[slot].packets.fetch_add(1, std::memory_order_relaxed);
   s.slot = static_cast<uint8_t>(slot);
   if (len > sizeof(s.data)) {
     g_truncated.fetch_add(1, std::memory_order_relaxed);
@@ -123,6 +135,7 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
   NimBLEClient* client = g_clients[slot];
   if (client == nullptr) {
     client = NimBLEDevice::createClient();
+    if (!client) return false;
     client->setClientCallbacks(&g_client_cb, false);
     // 30–50 мс достаточно для ЧСС и RR, таймаут супервизии 4 с
     client->setConnectionParams(24, 40, 0, 400);
@@ -130,6 +143,13 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
     g_clients[slot] = client;
   }
   if (!client->connect(addr)) return false;
+#ifdef HR_DISPLAY
+  dashboard::connection(slot, true);
+  if (!client->isConnected()) {
+    dashboard::connection(slot, false);
+    return false;
+  }
+#endif
 
   NimBLERemoteService* svc = client->getService(kHrService);
   NimBLERemoteCharacteristic* chr = svc ? svc->getCharacteristic(kHrMeasurement) : nullptr;
@@ -173,14 +193,15 @@ bool any_connected() {
 
 }  // namespace
 
-void begin(QueueHandle_t samples) {
+bool begin(QueueHandle_t samples) {
   g_queue = samples;
-  NimBLEDevice::init("hr-logger");
+  if (!NimBLEDevice::init("hr-logger")) return false;
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setScanCallbacks(&g_scan_cb, false);
   scan->setActiveScan(true);
   scan->setInterval(kScanIntervalMs);
   scan->setWindow(kScanWindowSearchMs);
+  return true;
 }
 
 void poll() {
@@ -198,10 +219,10 @@ void poll() {
     const bool ok = connect_slot(static_cast<size_t>(slot), addr);
     update_backoff(static_cast<size_t>(slot), ok);
     if (ok) {
-      storage::log_event("# connect %s %s: ok", kSensors[slot].label, addr.toString().c_str());
+      g_counters[slot].subscriptions.fetch_add(1, std::memory_order_relaxed);
+      storage::log_event("# connect %s: ok", kSensors[slot].label);
     } else {
-      storage::log_event("# connect %s %s: failed, retry in %lu ms", kSensors[slot].label,
-                         addr.toString().c_str(),
+      storage::log_event("# connect %s: failed, retry in %lu ms", kSensors[slot].label,
                          static_cast<unsigned long>(g_backoff_ms[slot]));
     }
   }
@@ -210,9 +231,10 @@ void poll() {
 
   const uint32_t now = millis();
   if (!any_connected()) {
-    // Ещё ничего не пишем: ищем непрерывно с почти полным окном
+    // Конечные проходы без паузы. isContinue=false очищает результаты,
+    // а новый запуск разрешает повторное обнаружение после backoff.
     scan->setWindow(kScanWindowSearchMs);
-    scan->start(0, false, true);  // 0 — без ограничения по времени
+    scan->start(kScanSearchMs, false, true);
     g_next_scan_ms = now;
     return;
   }
@@ -225,6 +247,14 @@ void poll() {
 }
 
 bool is_connected(size_t slot) { return slot < kSensorCount && slot_connected(slot); }
+
+SensorStats sensor_stats(size_t slot) {
+  if (slot >= kSensorCount) return {};
+  const auto& counters = g_counters[slot];
+  const uint32_t subscriptions = counters.subscriptions.load(std::memory_order_relaxed);
+  return {counters.packets.load(std::memory_order_relaxed),
+          subscriptions > 0 ? subscriptions - 1 : 0};
+}
 
 Stats stats() {
   return Stats{g_queue_dropped.load(std::memory_order_relaxed),

@@ -11,6 +11,7 @@
 
 #include "app_config.h"
 #include "csv_row.h"
+#include "session_path.h"
 
 namespace storage {
 namespace {
@@ -20,22 +21,17 @@ struct LogLine {
 };
 
 File g_file;
+#ifdef HR_DISPLAY
+SPIClass sd_bus(HSPI);  // FSPI belongs to TFT_eSPI.
+#else
+SPIClass& sd_bus = SPI;
+#endif
 bool g_sd = false;
 uint32_t g_last_flush_ms = 0;
 QueueHandle_t g_log_queue = nullptr;
 portMUX_TYPE g_log_mux = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t g_log_dropped = 0;
 uint32_t g_log_dropped_reported = 0;
-
-// Первое свободное имя /hr_0001.csv … /hr_9999.csv
-String next_file_name() {
-  char name[16];
-  for (int i = 1; i < 10000; ++i) {
-    snprintf(name, sizeof(name), "/hr_%04d.csv", i);
-    if (!SD.exists(name)) return String(name);
-  }
-  return String("/hr_last.csv");
-}
 
 // Строка вместе с '\n' одним вызовом: в USB CDC и на карту
 void write_raw(const char* line, size_t len) {
@@ -62,7 +58,9 @@ void drain_log() {
     Serial.write(reinterpret_cast<const uint8_t*>(msg.text), len);
     Serial.write('\n');
   }
+  portENTER_CRITICAL(&g_log_mux);
   const uint32_t dropped = g_log_dropped;
+  portEXIT_CRITICAL(&g_log_mux);
   if (dropped != g_log_dropped_reported) {
     Serial.printf("# log: %lu messages dropped\n", static_cast<unsigned long>(dropped));
     g_log_dropped_reported = dropped;
@@ -73,12 +71,23 @@ void drain_log() {
 
 void begin() {
   g_log_queue = xQueueCreate(32, sizeof(LogLine));
-  SPI.begin(kSdSck, kSdMiso, kSdMosi, kSdCs);
-  if (SD.begin(kSdCs)) {
-    const String name = next_file_name();
-    g_file = SD.open(name, FILE_WRITE);
-    g_sd = static_cast<bool>(g_file);
-    log_event("# sd: %s", g_sd ? name.c_str() : "open failed");
+  if (!g_log_queue) Serial.println("# log: event queue unavailable");
+  sd_bus.begin(kSdSck, kSdMiso, kSdMosi, kSdCs);
+  if (SD.begin(kSdCs, sd_bus)) {
+    char name[16];
+    if (hrlog::next_session_path(name, [](const char* path) { return SD.exists(path); })) {
+      // Append mode protects existing bytes even if a directory lookup failed.
+      g_file = SD.open(name, FILE_APPEND);
+      if (g_file && g_file.size() != 0) {
+        g_file.close();
+        log_event("# sd: nonempty session file, logging to USB only");
+      } else {
+        g_sd = static_cast<bool>(g_file);
+        log_event("# sd: %s", g_sd ? name : "open failed");
+      }
+    } else {
+      log_event("# sd: no free session name, logging to USB only");
+    }
   } else {
     log_event("# sd: not found, logging to USB only");
   }
@@ -96,7 +105,7 @@ void log_event(const char* fmt, ...) {
   vsnprintf(msg.text, sizeof(msg.text), fmt, args);
   va_end(args);
   if (xQueueSend(g_log_queue, &msg, 0) != pdTRUE) {
-    // Счётчик меняют и задача BLE, и loop()
+    // Счётчик меняют все отправители сообщений.
     portENTER_CRITICAL(&g_log_mux);
     g_log_dropped = g_log_dropped + 1;
     portEXIT_CRITICAL(&g_log_mux);
