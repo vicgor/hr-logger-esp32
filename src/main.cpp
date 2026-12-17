@@ -87,7 +87,7 @@ void writer_task(void*) {
     report_stats();
     storage::poll();
 #ifdef HR_DISPLAY
-    dashboard::status(g_parse_errors, storage::has_sd());
+    dashboard::status(g_parse_errors, storage::stats());
 #endif
   }
 }
@@ -118,19 +118,29 @@ void setup() {
   storage::begin();
 
   g_samples = xQueueCreate(256, sizeof(Sample));
+  g_session_start_us = esp_timer_get_time();
+#ifdef HR_DISPLAY
+  dashboard::status(0, storage::stats());
+  dashboard::begin(g_session_start_us);
+#endif
   if (g_samples == nullptr) {
+#ifdef HR_DISPLAY
+    dashboard::startup(hrlog::Startup::QueueError);
+#endif
     Serial.println("# fatal: sample queue allocation failed");
     return;
   }
-  g_session_start_us = esp_timer_get_time();
-#ifdef HR_DISPLAY
-  dashboard::begin(g_session_start_us);
-#endif
   if (xTaskCreate(writer_task, "hr_writer", 8192, nullptr, 1, nullptr) != pdPASS) {
+#ifdef HR_DISPLAY
+    dashboard::startup(hrlog::Startup::WriterError);
+#endif
     Serial.println("# fatal: writer task allocation failed");
     return;
   }
   g_ready = ble_central::begin(g_samples);
+#ifdef HR_DISPLAY
+  dashboard::startup(g_ready ? hrlog::Startup::Ready : hrlog::Startup::BleError);
+#endif
   if (!g_ready) storage::log_event("# fatal: BLE init failed");
 }
 

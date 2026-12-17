@@ -14,17 +14,12 @@ namespace {
 static_assert(kSensorCount <= 5, "Dashboard supports five sensors");
 constexpr int kRowHeight = 135 / kSensorCount;
 constexpr int row_y(int index) { return 50 + index * kRowHeight + (kRowHeight - 16) / 2; }
-constexpr int64_t kFreshUs = 3000000;
 constexpr uint16_t kMuted = 0x9D36, kPanel = 0x10E4, kAccent = 0x47BA;
-struct Row {
-  bool online;
-  int64_t since, received, rr_time;
-  unsigned hr, rr;
-};
+using hrlog::Row;
 struct State {
   Row rows[kSensorCount];
   uint32_t errors;
-  bool sd;
+  hrlog::Recorder recorder;
 };
 State state{};
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -73,19 +68,24 @@ void render(const State& snapshot) {
   const int64_t now = esp_timer_get_time();
   char buf[32];
   const unsigned sec = (now - start) / 1000000;
-  snprintf(buf, sizeof(buf), "REC %02u:%02u:%02u", sec / 3600, sec / 60 % 60, sec % 60);
-  timer.draw(8, 7, 210, 2, kAccent, buf);
-  output.draw(232, 10, 84, 1, TFT_WHITE, snapshot.sd ? "USB + SD" : "USB only");
+  const auto& recorder = snapshot.recorder;
+  const bool ready = recorder.startup == hrlog::Startup::Ready;
+  if (ready) {
+    snprintf(buf, sizeof(buf), "%s %02u:%02u:%02u", recorder.title(),
+             sec / 3600, sec / 60 % 60, sec % 60);
+  }
+  timer.draw(8, 7, 210, 2, !ready ? TFT_RED : strcmp(recorder.title(), "WARN") == 0
+             ? TFT_YELLOW : kAccent, ready ? buf : recorder.title());
+  output.draw(232, 10, 84, 1, TFT_WHITE, recorder.output());
   for (size_t i = 0; i < kSensorCount; ++i) {
     const Row& r = snapshot.rows[i];
     const int y = row_y(i);
-    const bool fresh = r.online && r.received && now - r.received <= kFreshUs;
-    const bool valid = fresh && r.hr;
-    const char* label = !r.online ? "OFF" : !fresh ? "WAIT" : !r.hr ? "NO HR" : "LIVE";
+    const bool valid = r.fresh(now) && r.hr;
+    const char* label = r.label(now);
     link[i].draw(103, y + 4, 54, 1, !r.online ? kMuted : valid ? kAccent : TFT_YELLOW, label);
     snprintf(buf, sizeof(buf), "%u", r.hr);
     bpm[i].draw(163, y, 66, 2, valid ? TFT_WHITE : kMuted, valid ? buf : "--");
-    const bool show_rr = valid && r.rr_time && now - r.rr_time <= kFreshUs;
+    const bool show_rr = r.show_rr(now);
     snprintf(buf, sizeof(buf), "%u", r.rr);
     rr[i].draw(237, y, 72, 2, show_rr ? kAccent : kMuted, show_rr ? buf : "--");
   }
@@ -123,36 +123,26 @@ void begin(int64_t start_us) {
 void connection(size_t slot, bool online) {
   const auto now = esp_timer_get_time();
   portENTER_CRITICAL(&mux);
-  Row& row = state.rows[slot];
-  row = {};
-  row.online = online;
-  row.since = now;
+  state.rows[slot].connect(online, now);
   portEXIT_CRITICAL(&mux);
 }
 
 void measurement(size_t slot, int64_t time_us, const hrlog::HrmPacket& packet) {
-  // 0xFFFF in 1/1024 s units is the missing RR seen on Scosche.
-  const float last = packet.rr_count ? packet.rr_ms[packet.rr_count - 1] : 0;
-  const bool valid = last > 0 && last < 65535 * 1000.0f / 1024;
-  const unsigned rounded = valid ? unsigned(last + 0.5f) : 0;
   portENTER_CRITICAL(&mux);
-  Row& r = state.rows[slot];
-  // Ignore queued samples belonging to a previous connection.
-  if (r.online && time_us >= r.since) {
-    r.received = time_us;
-    r.hr = packet.hr;
-    if (!r.hr || packet.rr_count) {
-      r.rr = rounded;
-      r.rr_time = r.hr && valid ? time_us : 0;
-    }
-  }
+  state.rows[slot].measure(time_us, packet);
   portEXIT_CRITICAL(&mux);
 }
 
-void status(uint32_t errors, bool sd) {
+void startup(hrlog::Startup phase) {
+  portENTER_CRITICAL(&mux);
+  state.recorder.startup = phase;
+  portEXIT_CRITICAL(&mux);
+}
+
+void status(uint32_t errors, const hrlog::RecordingStats& stats) {
   portENTER_CRITICAL(&mux);
   state.errors = errors;
-  state.sd = sd;
+  state.recorder.update(stats);
   portEXIT_CRITICAL(&mux);
 }
 }  // namespace dashboard

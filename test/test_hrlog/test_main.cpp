@@ -5,6 +5,7 @@
 #include "csv_row.h"
 #include "hrm.h"
 #include "recording.h"
+#include "display_model.h"
 #include "sensors.h"
 #include "session_path.h"
 
@@ -310,8 +311,91 @@ static void test_session_binding() {
   TEST_ASSERT_EQUAL(0, bindings.select(spec, other, "H", free));
 }
 
+static void test_dashboard_fatal_error() {
+  Recorder model;
+  TEST_ASSERT_EQUAL_STRING("INIT", model.title());
+  RecordingStats w;
+  w.sd = SdState::Active;
+  w.usb_ok = true;
+  model.update(w);
+  model.startup = Startup::Ready;
+  TEST_ASSERT_EQUAL_STRING("READY", model.title());
+  w.sd_rows = 1;
+  model.update(w);
+  TEST_ASSERT_EQUAL_STRING("REC", model.title());
+  model.startup = Startup::WriterError;
+  model.update(w);
+  TEST_ASSERT_EQUAL_STRING("ERR WRITER", model.title());
+  model.startup = Startup::QueueError;
+  TEST_ASSERT_EQUAL_STRING("ERR QUEUE", model.title());
+  model.startup = Startup::BleError;
+  TEST_ASSERT_EQUAL_STRING("ERR BLE", model.title());
+}
+
+static void test_dashboard_degraded() {
+  Recorder model;
+  model.startup = Startup::Ready;
+  model.usb_ok = true;
+  TEST_ASSERT_EQUAL_STRING("WARN", model.title());
+  TEST_ASSERT_EQUAL_STRING("USB only", model.output());
+  model.sd = SdState::OpenFailed;
+  TEST_ASSERT_EQUAL_STRING("SD OPEN ERR", model.output());
+  model.sd = SdState::WriteFailed;
+  TEST_ASSERT_EQUAL_STRING("SD ERROR", model.output());
+  model.sd = SdState::Active;
+  model.usb_ok = false;
+  TEST_ASSERT_EQUAL_STRING("SD only", model.output());
+  TEST_ASSERT_EQUAL_STRING("WARN", model.title());
+}
+
+static void test_dashboard_freshness_and_reconnect() {
+  Row r;
+  HrmPacket p;
+  p.hr = 60;
+  TEST_ASSERT_EQUAL_STRING("OFF", r.label(1));
+  r.connect(true, 10);
+  TEST_ASSERT_EQUAL_STRING("WAIT", r.label(10));
+  r.measure(11, p);
+  TEST_ASSERT_EQUAL_STRING("LIVE", r.label(11));
+  TEST_ASSERT_FALSE(r.show_rr(11));
+  TEST_ASSERT_EQUAL_STRING("WAIT", r.label(3000012));
+  p.hr = 0;
+  r.measure(12, p);
+  TEST_ASSERT_EQUAL_STRING("NO HR", r.label(12));
+  r.connect(false, 13);
+  r.connect(true, 15);
+  r.measure(14, p);
+  TEST_ASSERT_EQUAL_STRING("WAIT", r.label(16));
+}
+
+static void test_dashboard_last_rr() {
+  Row r;
+  r.connect(true, 1);
+  uint8_t data[32] = {16, 60};
+  data[31] = 4;
+  HrmPacket p;
+  TEST_ASSERT_TRUE(parse_hrm(data, sizeof(data), p));
+  r.measure(2, p);
+  TEST_ASSERT_TRUE(r.show_rr(2));
+  TEST_ASSERT_EQUAL(1000, r.rr);
+  p.rr_count = 0;
+  r.measure(3, p);
+  TEST_ASSERT_TRUE(r.show_rr(3));
+  TEST_ASSERT_FALSE(r.show_rr(3000003));
+  p.rr_count = 1;
+  r.measure(4, p);
+  TEST_ASSERT_FALSE(r.show_rr(4));
+  p.rr_ms[0] = 65535 * 1000.0f / 1024;
+  r.measure(5, p);
+  TEST_ASSERT_FALSE(r.show_rr(5));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_dashboard_fatal_error);
+  RUN_TEST(test_dashboard_degraded);
+  RUN_TEST(test_dashboard_freshness_and_reconnect);
+  RUN_TEST(test_dashboard_last_rr);
   RUN_TEST(test_sensor_config);
   RUN_TEST(test_session_binding);
   RUN_TEST(test_csv_boundary);
