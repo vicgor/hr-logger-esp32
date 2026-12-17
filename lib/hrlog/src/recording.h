@@ -3,6 +3,7 @@
 #include "csv_row.h"
 
 namespace hrlog {
+enum class UsbState : uint8_t { Offline, Active, ShortWrite };
 enum class SdState : uint8_t { Unavailable, OpenFailed, Active, WriteFailed };
 
 // A short USB write may have sent a prefix without its line terminator.
@@ -31,7 +32,7 @@ struct RecordingStats {
   uint32_t sd_rows = 0, sd_errors = 0;
   uint32_t sd_synced = 0, sync_errors = 0;
   uint32_t usb_rows = 0, usb_short = 0, usb_offline = 0;
-  bool usb_ok = false;
+  UsbState usb = UsbState::Offline;
 
   bool accept(size_t length) {
     if (!length || length >= kCsvCapacity) {
@@ -62,10 +63,16 @@ struct RecordingStats {
   }
 
   void usb_result(bool online, size_t written, size_t expected, bool header) {
-    usb_ok = online && written == expected;
-    if (!online) ++usb_offline;
-    else if (!usb_ok) ++usb_short;
-    else if (!header) ++usb_rows;
+    if (!online) {
+      usb = UsbState::Offline;
+      ++usb_offline;
+    } else if (written != expected) {
+      usb = UsbState::ShortWrite;
+      ++usb_short;
+    } else {
+      usb = UsbState::Active;
+      if (!header) ++usb_rows;
+    }
   }
 };
 }  // namespace hrlog

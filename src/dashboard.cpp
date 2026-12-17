@@ -74,8 +74,10 @@ void render(const State& snapshot) {
     snprintf(buf, sizeof(buf), "%s %02u:%02u:%02u", recorder.title(),
              sec / 3600, sec / 60 % 60, sec % 60);
   }
-  timer.draw(8, 7, 210, 2, !ready ? TFT_RED : strcmp(recorder.title(), "WARN") == 0
-             ? TFT_YELLOW : kAccent, ready ? buf : recorder.title());
+  const bool error = !ready || recorder.no_output();
+  const bool warn = strcmp(recorder.title(), "WARN") == 0;
+  timer.draw(8, 7, 210, 2, error ? TFT_RED : warn ? TFT_YELLOW : kAccent,
+             ready ? buf : recorder.title());
   output.draw(232, 10, 84, 1, TFT_WHITE, recorder.output());
   for (size_t i = 0; i < kSensorCount; ++i) {
     const Row& r = snapshot.rows[i];

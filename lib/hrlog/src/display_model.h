@@ -8,12 +8,15 @@ enum class Startup : uint8_t { Init, Ready, QueueError, WriterError, BleError };
 struct Recorder {
   Startup startup = Startup::Init;
   SdState sd = SdState::Unavailable;
-  bool written = false, usb_ok = false, format_error = false;
+  UsbState usb = UsbState::Offline;
+  bool written = false, format_error = false;
+
+  bool no_output() const { return sd != SdState::Active && usb != UsbState::Active; }
 
   void update(const RecordingStats& stats) {
     sd = stats.sd;
     written = stats.sd_rows || stats.usb_rows;
-    usb_ok = stats.usb_ok;
+    usb = stats.usb;
     format_error = stats.format_errors != 0;
   }
 
@@ -24,7 +27,8 @@ struct Recorder {
       case Startup::WriterError: return "ERR WRITER";
       case Startup::BleError: return "ERR BLE";
       case Startup::Ready:
-        if (sd != SdState::Active || !usb_ok || format_error) return "WARN";
+        if (no_output()) return "ERROR";
+        if (sd != SdState::Active || usb == UsbState::ShortWrite || format_error) return "WARN";
         return written ? "REC" : "READY";
     }
     return "ERROR";
@@ -32,11 +36,13 @@ struct Recorder {
 
   const char* output() const {
     if (startup == Startup::Init) return "";
+    if (no_output()) return "NO OUTPUT";
+    if (format_error) return "CSV ERROR";
     if (sd == SdState::WriteFailed) return "SD ERROR";
     if (sd == SdState::OpenFailed) return "SD OPEN ERR";
-    if (sd == SdState::Unavailable) return usb_ok ? "USB only" : "NO OUTPUT";
-    if (format_error) return "CSV ERROR";
-    return usb_ok ? "USB + SD" : "SD only";
+    if (sd == SdState::Unavailable) return "USB only";
+    if (usb == UsbState::ShortWrite) return "USB ERROR";
+    return usb == UsbState::Active ? "USB + SD" : "SD only";
   }
 };
 

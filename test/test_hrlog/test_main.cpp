@@ -318,7 +318,7 @@ static void test_dashboard_fatal_error() {
   TEST_ASSERT_EQUAL_STRING("INIT", model.title());
   RecordingStats w;
   w.sd = SdState::Active;
-  w.usb_ok = true;
+  w.usb = UsbState::Active;
   model.update(w);
   model.startup = Startup::Ready;
   TEST_ASSERT_EQUAL_STRING("READY", model.title());
@@ -337,7 +337,7 @@ static void test_dashboard_fatal_error() {
 static void test_dashboard_degraded() {
   Recorder model;
   model.startup = Startup::Ready;
-  model.usb_ok = true;
+  model.usb = UsbState::Active;
   TEST_ASSERT_EQUAL_STRING("WARN", model.title());
   TEST_ASSERT_EQUAL_STRING("USB only", model.output());
   model.sd = SdState::OpenFailed;
@@ -345,9 +345,9 @@ static void test_dashboard_degraded() {
   model.sd = SdState::WriteFailed;
   TEST_ASSERT_EQUAL_STRING("SD ERROR", model.output());
   model.sd = SdState::Active;
-  model.usb_ok = false;
+  model.usb = UsbState::Offline;
   TEST_ASSERT_EQUAL_STRING("SD only", model.output());
-  TEST_ASSERT_EQUAL_STRING("WARN", model.title());
+  TEST_ASSERT_EQUAL_STRING("READY", model.title());
 }
 
 static void test_dashboard_freshness_and_reconnect() {
@@ -516,8 +516,49 @@ static void test_binding_commits_only_on_confirm() {
   TEST_ASSERT_EQUAL(0, bindings.select(spec, first, "", available));
 }
 
+static void test_autonomous_sd_and_usb_recovery() {
+  RecordingStats w;
+  Recorder model;
+  model.startup = Startup::Ready;
+  w.sd = SdState::Active;
+  w.usb_result(false, 0, 10, true);
+  model.update(w);
+  TEST_ASSERT_EQUAL_STRING("READY", model.title());
+  w.sd_result(10, 10, false);
+  model.update(w);
+  TEST_ASSERT_EQUAL_STRING("REC", model.title());
+  TEST_ASSERT_EQUAL_STRING("SD only", model.output());
+  w.usb_result(true, 5, 10, false);
+  model.update(w);
+  TEST_ASSERT_EQUAL_STRING("WARN", model.title());
+  TEST_ASSERT_EQUAL_STRING("USB ERROR", model.output());
+  w.usb_result(true, 10, 10, false);
+  model.update(w);
+  TEST_ASSERT_EQUAL_STRING("REC", model.title());
+  TEST_ASSERT_EQUAL_STRING("USB + SD", model.output());
+}
+
+static void test_output_priority() {
+  Recorder model;
+  model.startup = Startup::Ready;
+  model.sd = SdState::WriteFailed;
+  TEST_ASSERT_EQUAL_STRING("ERROR", model.title());
+  TEST_ASSERT_EQUAL_STRING("NO OUTPUT", model.output());
+  model.format_error = true;
+  model.usb = UsbState::ShortWrite;
+  TEST_ASSERT_EQUAL_STRING("NO OUTPUT", model.output());
+  model.sd = SdState::Unavailable;
+  model.usb = UsbState::Active;
+  TEST_ASSERT_EQUAL_STRING("WARN", model.title());
+  TEST_ASSERT_EQUAL_STRING("CSV ERROR", model.output());
+  model.startup = Startup::BleError;
+  TEST_ASSERT_EQUAL_STRING("ERR BLE", model.title());
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_autonomous_sd_and_usb_recovery);
+  RUN_TEST(test_output_priority);
   RUN_TEST(test_binding_commits_only_on_confirm);
   RUN_TEST(test_diagnostic_capacity);
   RUN_TEST(test_sync_failure_preserves_checkpoint);
