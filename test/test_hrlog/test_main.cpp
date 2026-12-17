@@ -240,10 +240,10 @@ static void test_csv_boundary() {
   for (float& rr : p.rr_ms) rr = 65535 * 1000.0f / 1024;
   char buf[kCsvCapacity];
   auto format = [&](size_t n) {
-    return format_csv_row(INT64_MAX, INT64_MAX, "abcdefghijklmno", p, buf, n);
+    return format_csv_row(INT64_MAX, kMaxUtcMs, "abcdefghijklmno", p, buf, n);
   };
   const auto len = format(sizeof(buf));
-  TEST_ASSERT_GREATER_THAN(192, len);
+  TEST_ASSERT_EQUAL(192, len);
   TEST_ASSERT_EQUAL(len, format(len + 1));
   TEST_ASSERT_EQUAL(0, format(len));
   ++p.rr_count;
@@ -555,8 +555,28 @@ static void test_output_priority() {
   TEST_ASSERT_EQUAL_STRING("ERR BLE", model.title());
 }
 
+static void test_calendar_boundaries() {
+  char iso[30];
+  TEST_ASSERT_EQUAL(29, format_iso_utc(1709164800000LL, iso, sizeof(iso)));
+  TEST_ASSERT_EQUAL_STRING("2024-02-29T00:00:00.000+00:00", iso);
+  TEST_ASSERT_EQUAL(29, format_iso_utc(1735689599999LL, iso, sizeof(iso)));
+  TEST_ASSERT_EQUAL_STRING("2024-12-31T23:59:59.999+00:00", iso);
+  TEST_ASSERT_EQUAL(29, format_iso_utc(1735689600000LL, iso, sizeof(iso)));
+  TEST_ASSERT_EQUAL_STRING("2025-01-01T00:00:00.000+00:00", iso);
+  TEST_ASSERT_EQUAL(29, format_iso_utc(kMaxUtcMs, iso, sizeof(iso)));
+  TEST_ASSERT_EQUAL_STRING("9999-12-31T23:59:59.999+00:00", iso);
+  TEST_ASSERT_EQUAL(0, format_iso_utc(kMaxUtcMs, iso, 29));
+  TEST_ASSERT_EQUAL_STRING("", iso);
+  TEST_ASSERT_EQUAL(0, format_iso_utc(kMaxUtcMs + 1, iso, sizeof(iso)));
+  TEST_ASSERT_EQUAL(0, format_iso_utc(INT64_MAX, iso, sizeof(iso)));
+  char row[kCsvCapacity];
+  const int64_t invalid = wall_time_ms(INT64_MAX, INT64_MAX);
+  TEST_ASSERT_EQUAL(0, format_csv_row(0, invalid, "x", HrmPacket{}, row, sizeof(row)));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_calendar_boundaries);
   RUN_TEST(test_autonomous_sd_and_usb_recovery);
   RUN_TEST(test_output_priority);
   RUN_TEST(test_binding_commits_only_on_confirm);
