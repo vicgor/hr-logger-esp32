@@ -53,8 +53,9 @@ size_t format_iso_utc(int64_t utc_ms, char* buf, size_t size) {
 
 size_t format_csv_row(int64_t t_session_us, int64_t utc_ms, const char* device,
                       const HrmPacket& pkt, char* buf, size_t size) {
+  if (!buf || !size || !device || pkt.rr_count > kMaxRr) return 0;
   char iso[40];
-  format_iso_utc(utc_ms, iso, sizeof(iso));
+  if (!format_iso_utc(utc_ms, iso, sizeof(iso)) && utc_ms > 0) return 0;
 
   size_t pos = 0;
   // Целая и дробная части отдельно: без double и с ровно 4 знаками, как в hr-compare

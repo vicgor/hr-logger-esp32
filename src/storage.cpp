@@ -26,7 +26,8 @@ SPIClass sd_bus(HSPI);  // FSPI belongs to TFT_eSPI.
 #else
 SPIClass& sd_bus = SPI;
 #endif
-bool g_sd = false;
+using hrlog::SdState;
+hrlog::RecordingStats output;
 uint32_t g_last_flush_ms = 0;
 QueueHandle_t g_log_queue = nullptr;
 portMUX_TYPE g_log_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -34,25 +35,29 @@ volatile uint32_t g_log_dropped = 0;
 uint32_t g_log_dropped_reported = 0;
 
 // Строка вместе с '\n' одним вызовом: в USB CDC и на карту
-void write_raw(const char* line, size_t len) {
-  char buf[256];
-  if (len > sizeof(buf) - 1) len = sizeof(buf) - 1;
+void write_raw(const char* line, size_t len, bool header = false) {
+  if (!header && !output.accept(len)) return;
+  static_assert(sizeof("t,wall_time,device,hr,rr_ms,contact") <= hrlog::kCsvCapacity);
+  char buf[hrlog::kCsvCapacity];
   memcpy(buf, line, len);
   buf[len++] = '\n';
-  Serial.write(reinterpret_cast<const uint8_t*>(buf), len);
-  if (!g_sd) return;
-  if (g_file.write(reinterpret_cast<const uint8_t*>(buf), len) != len) {
-    // Карта вынута или заполнена: дальше пишем только в USB и сообщаем об этом
-    g_sd = false;
-    g_file.close();
-    log_event("# sd: write failed, logging to USB only");
+  const auto* bytes = reinterpret_cast<const uint8_t*>(buf);
+  if (has_sd()) {
+    output.sd_result(g_file.write(bytes, len), len, header);
+    if (!has_sd()) {
+      g_file.close();
+      log_event("# sd: write failed, logging to USB only");
+    }
   }
+  const bool online = static_cast<bool>(Serial);
+  output.usb_result(online, online ? Serial.write(bytes, len) : 0, len, header);
 }
 
 void drain_log() {
   if (g_log_queue == nullptr) return;
   LogLine msg;
   while (xQueueReceive(g_log_queue, &msg, 0) == pdTRUE) {
+    if (!Serial) continue;
     const size_t len = strnlen(msg.text, sizeof(msg.text));
     // Служебные строки — только в USB, формат CSV на карте не меняется
     Serial.write(reinterpret_cast<const uint8_t*>(msg.text), len);
@@ -74,6 +79,7 @@ void begin() {
   if (!g_log_queue) Serial.println("# log: event queue unavailable");
   sd_bus.begin(kSdSck, kSdMiso, kSdMosi, kSdCs);
   if (SD.begin(kSdCs, sd_bus)) {
+    output.sd = SdState::OpenFailed;
     char name[16];
     if (hrlog::next_session_path(name, [](const char* path) { return SD.exists(path); })) {
       // Append mode protects existing bytes even if a directory lookup failed.
@@ -82,8 +88,8 @@ void begin() {
         g_file.close();
         log_event("# sd: nonempty session file, logging to USB only");
       } else {
-        g_sd = static_cast<bool>(g_file);
-        log_event("# sd: %s", g_sd ? name : "open failed");
+        if (g_file) output.sd = SdState::Active;
+        log_event("# sd: %s", has_sd() ? name : "open failed");
       }
     } else {
       log_event("# sd: no free session name, logging to USB only");
@@ -92,7 +98,7 @@ void begin() {
     log_event("# sd: not found, logging to USB only");
   }
   drain_log();
-  write_raw(hrlog::kCsvHeader, strlen(hrlog::kCsvHeader));
+  write_raw(hrlog::kCsvHeader, strlen(hrlog::kCsvHeader), true);
 }
 
 void write_line(const char* line, size_t len) { write_raw(line, len); }
@@ -102,9 +108,10 @@ void log_event(const char* fmt, ...) {
   LogLine msg;
   va_list args;
   va_start(args, fmt);
-  vsnprintf(msg.text, sizeof(msg.text), fmt, args);
+  const int count = vsnprintf(msg.text, sizeof(msg.text), fmt, args);
   va_end(args);
-  if (xQueueSend(g_log_queue, &msg, 0) != pdTRUE) {
+  if (count < 0 || static_cast<size_t>(count) >= sizeof(msg.text) ||
+      xQueueSend(g_log_queue, &msg, 0) != pdTRUE) {
     // Счётчик меняют все отправители сообщений.
     portENTER_CRITICAL(&g_log_mux);
     g_log_dropped = g_log_dropped + 1;
@@ -114,7 +121,7 @@ void log_event(const char* fmt, ...) {
 
 void poll() {
   drain_log();
-  if (!g_sd) return;
+  if (!has_sd()) return;
   const uint32_t now = millis();
   if (now - g_last_flush_ms >= kFlushIntervalMs) {
     g_file.flush();
@@ -122,6 +129,7 @@ void poll() {
   }
 }
 
-bool has_sd() { return g_sd; }
+bool has_sd() { return output.sd == SdState::Active; }
+const hrlog::RecordingStats& stats() { return output; }
 
 }  // namespace storage

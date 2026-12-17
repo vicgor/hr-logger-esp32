@@ -41,7 +41,7 @@ void write_sample(const Sample& s) {
   const size_t n = hrlog::format_csv_row(s.t_us - g_session_start_us,
                                          hrlog::wall_time_ms(s.t_us, g_utc_at_boot_ms),
                                          kSensors[s.slot].label, pkt, line, sizeof(line));
-  if (n > 0) storage::write_line(line, n);
+  storage::write_line(line, n);
 }
 
 // Periodic USB diagnostics. Keep the existing stats line for log parsers.
@@ -56,6 +56,13 @@ void report_stats() {
                      static_cast<unsigned long>(g_parse_errors));
   storage::log_event("# rr: dropped=%lu partial=%lu", (unsigned long)g_rr_dropped,
                      (unsigned long)g_partial_packets);
+  const auto& w = storage::stats();
+  storage::log_event("# writer: rows=%lu format_errors=%lu", (unsigned long)w.rows,
+                     (unsigned long)w.format_errors);
+  storage::log_event("# sd: rows=%lu errors=%lu", (unsigned long)w.sd_rows,
+                     (unsigned long)w.sd_errors);
+  storage::log_event("# usb: rows=%lu short_writes=%lu offline=%lu", (unsigned long)w.usb_rows,
+                     (unsigned long)w.usb_short, (unsigned long)w.usb_offline);
   const auto elapsed = (esp_timer_get_time() - g_session_start_us) / 1000000;
   storage::log_event("# heap: free=%lu min_free=%lu t_s=%lu",
                      static_cast<unsigned long>(ESP.getFreeHeap()),

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstddef>
+#include "recording.h"
 
 namespace storage {
 
@@ -17,5 +18,6 @@ void write_line(const char* line, size_t len);
 void log_event(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void poll();  // вывод служебных строк и периодический flush
 bool has_sd();
+const hrlog::RecordingStats& stats();  // Writer only.
 
 }  // namespace storage

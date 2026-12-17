@@ -4,6 +4,7 @@
 
 #include "csv_row.h"
 #include "hrm.h"
+#include "recording.h"
 #include "session_path.h"
 
 using namespace hrlog;
@@ -227,8 +228,53 @@ static void test_partial_fields() {
   }
 }
 
+static void test_csv_boundary() {
+  HrmPacket p;
+  p.hr = UINT16_MAX;
+  p.contact = Contact::Ok;
+  p.rr_count = kMaxRr;
+  for (float& rr : p.rr_ms) rr = 65535 * 1000.0f / 1024;
+  char buf[kCsvCapacity];
+  auto format = [&](size_t n) {
+    return format_csv_row(INT64_MAX, INT64_MAX, "abcdefghijklmno", p, buf, n);
+  };
+  const auto len = format(sizeof(buf));
+  TEST_ASSERT_GREATER_THAN(192, len);
+  TEST_ASSERT_EQUAL(len, format(len + 1));
+  TEST_ASSERT_EQUAL(0, format(len));
+  ++p.rr_count;
+  TEST_ASSERT_EQUAL(0, format(sizeof(buf)));
+}
+
+static void test_output_failures() {
+  RecordingStats w;
+  TEST_ASSERT_FALSE(w.accept(0));
+  TEST_ASSERT_FALSE(w.accept(kCsvCapacity));
+  TEST_ASSERT_EQUAL(2, w.format_errors);
+  TEST_ASSERT_TRUE(w.accept(kCsvCapacity - 1));
+  TEST_ASSERT_EQUAL(1, w.rows);
+  w.sd = SdState::Active;
+  w.sd_result(4, 4, true);
+  TEST_ASSERT_EQUAL(0, w.sd_rows);
+  w.sd_result(4, 4, false);
+  w.usb_result(false, 0, 4, false);
+  TEST_ASSERT_EQUAL(1, w.usb_offline);
+  TEST_ASSERT_EQUAL(1, w.sd_rows);
+  w.sd_result(3, 4, false);
+  TEST_ASSERT_TRUE(w.sd == SdState::WriteFailed);
+  TEST_ASSERT_EQUAL(1, w.sd_errors);
+  TEST_ASSERT_EQUAL(1, w.sd_rows);
+  w.usb_result(true, 3, 4, false);
+  TEST_ASSERT_EQUAL(1, w.usb_short);
+  TEST_ASSERT_EQUAL(0, w.usb_rows);
+  w.usb_result(true, 4, 4, false);
+  TEST_ASSERT_EQUAL(1, w.usb_rows);
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_csv_boundary);
+  RUN_TEST(test_output_failures);
   RUN_TEST(test_payload_limits);
   RUN_TEST(test_partial_fields);
   RUN_TEST(test_session_path_first_gap);
