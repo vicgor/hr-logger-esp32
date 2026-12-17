@@ -29,13 +29,14 @@ bool append(size_t size, size_t& pos, int n) {
 
 int64_t wall_time_ms(int64_t t_us, int64_t utc_at_boot_ms) {
   if (utc_at_boot_ms <= 0) return 0;
+  if (utc_at_boot_ms > kMaxUtcMs - t_us / 1000) return kMaxUtcMs + 1;
   return utc_at_boot_ms + t_us / 1000;
 }
 
 size_t format_iso_utc(int64_t utc_ms, char* buf, size_t size) {
-  if (size == 0) return 0;
+  if (!buf || size == 0) return 0;
   buf[0] = '\0';
-  if (utc_ms <= 0) return 0;
+  if (utc_ms <= 0 || utc_ms > kMaxUtcMs) return 0;
   const int64_t days = utc_ms / 86400000;
   const int64_t rem = utc_ms % 86400000;
   int y;
@@ -53,8 +54,9 @@ size_t format_iso_utc(int64_t utc_ms, char* buf, size_t size) {
 
 size_t format_csv_row(int64_t t_session_us, int64_t utc_ms, const char* device,
                       const HrmPacket& pkt, char* buf, size_t size) {
+  if (!buf || !size || !device || pkt.rr_count > kMaxRr) return 0;
   char iso[40];
-  format_iso_utc(utc_ms, iso, sizeof(iso));
+  if (!format_iso_utc(utc_ms, iso, sizeof(iso)) && utc_ms > 0) return 0;
 
   size_t pos = 0;
   // Целая и дробная части отдельно: без double и с ровно 4 знаками, как в hr-compare
