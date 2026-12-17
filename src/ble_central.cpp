@@ -171,16 +171,12 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
   }
   const auto peer = identity(addr);
   portENTER_CRITICAL(&g_mux);
-  g_bindings.subscribed(slot, peer, true);
+  const bool confirmed = g_bindings.confirm(slot, peer, g_link[slot]);
   portEXIT_CRITICAL(&g_mux);
 #ifdef HR_DISPLAY
-  dashboard::connection(slot, true);
+  if (confirmed) dashboard::connection(slot, true);
 #endif
-  if (g_link[slot].confirm()) return true;
-#ifdef HR_DISPLAY
-  dashboard::connection(slot, false);
-#endif
-  return false;
+  return confirmed;
 }
 
 bool all_connected() {

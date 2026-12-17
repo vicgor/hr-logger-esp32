@@ -496,8 +496,29 @@ static void test_diagnostic_capacity() {
   TEST_ASSERT_TRUE(diagnostic_fits(97, 96, true));
 }
 
+static void test_binding_commits_only_on_confirm() {
+  constexpr SensorSpec spec[] = {{"x","H",nullptr}};
+  const bool available[] = {true};
+  LinkState link;
+  Bindings<1> bindings;
+  const Peer first{1,1}, second{2,1};
+  link.begin();
+  link.cancel();
+  TEST_ASSERT_FALSE(bindings.confirm(0, first, link));
+  TEST_ASSERT_EQUAL(0, bindings.select(spec, second, "H", available));
+  link.begin();
+  TEST_ASSERT_TRUE(bindings.confirm(0, first, link));
+  link.cancel();
+  link.begin();
+  link.cancel();
+  TEST_ASSERT_FALSE(bindings.confirm(0, first, link));
+  TEST_ASSERT_EQUAL(-1, bindings.select(spec, second, "H", available));
+  TEST_ASSERT_EQUAL(0, bindings.select(spec, first, "", available));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_binding_commits_only_on_confirm);
   RUN_TEST(test_diagnostic_capacity);
   RUN_TEST(test_sync_failure_preserves_checkpoint);
   RUN_TEST(test_reject_existing_session);

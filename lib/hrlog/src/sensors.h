@@ -105,6 +105,12 @@ struct Bindings {
     return -1;
   }
 
+  bool confirm(size_t slot, Peer peer, LinkState& link) {
+    if (!link.confirm()) return false;
+    subscribed(slot, peer, true);
+    return true;
+  }
+
   void subscribed(size_t slot, Peer peer, bool success) {
     if (success && peers[slot].address == kInvalidMac) peers[slot] = peer;
   }
