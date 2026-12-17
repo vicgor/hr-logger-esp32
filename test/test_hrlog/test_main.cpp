@@ -7,6 +7,7 @@
 #include "recording.h"
 #include "display_model.h"
 #include "sensors.h"
+#include "retry.h"
 #include "session_path.h"
 
 using namespace hrlog;
@@ -390,8 +391,30 @@ static void test_dashboard_last_rr() {
   TEST_ASSERT_FALSE(r.show_rr(5));
 }
 
+static void test_backoff_long_uptime() {
+  Retry r;
+  int64_t now = UINT32_MAX - 1000;
+  TEST_ASSERT_FALSE(r.waiting(now));
+  r.update(now, false, 2000, 60000);
+  TEST_ASSERT_TRUE(r.waiting(now + 1999));
+  TEST_ASSERT_FALSE(r.waiting(now + 2000));
+  for (int i = 0; i < 10; ++i) {
+    now = r.until_ms;
+    r.update(now, false, 2000, 60000);
+  }
+  TEST_ASSERT_EQUAL(60000, r.delay_ms);
+  TEST_ASSERT_FALSE(r.waiting(now + UINT32_MAX));
+  r.update(now, true, 2000, 60000);
+  TEST_ASSERT_FALSE(r.waiting(now));
+  TEST_ASSERT_EQUAL(0, r.delay_ms);
+  TEST_ASSERT_EQUAL(0, gap_ms(0, 10000000));
+  TEST_ASSERT_EQUAL(37550, gap_ms(1, 37550001));
+  TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, gap_ms(1, INT64_MAX));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_backoff_long_uptime);
   RUN_TEST(test_dashboard_fatal_error);
   RUN_TEST(test_dashboard_degraded);
   RUN_TEST(test_dashboard_freshness_and_reconnect);

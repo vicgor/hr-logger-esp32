@@ -73,6 +73,12 @@ void report_stats() {
     storage::log_event("# sensor: %s packets=%lu reconnects=%lu", kSensors[i].label,
                        static_cast<unsigned long>(sensor.packets),
                        static_cast<unsigned long>(sensor.reconnects));
+    storage::log_event("# link: %s disconnects=%lu reason=%d max_gap_ms=%lu", kSensors[i].label,
+                       (unsigned long)sensor.disconnects, sensor.last_reason,
+                       (unsigned long)sensor.max_gap_ms);
+    storage::log_event("# attempts: %s connect=%lu subscribe=%lu early=%lu", kSensors[i].label,
+                       (unsigned long)sensor.connect_failures,
+                       (unsigned long)sensor.subscribe_failures, (unsigned long)sensor.early);
   }
 }
 

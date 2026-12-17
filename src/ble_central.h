@@ -24,6 +24,9 @@ Stats stats();
 struct SensorStats {
   uint32_t packets;     // Received notifications before queueing.
   uint32_t reconnects;  // Successful subscriptions after the first.
+  uint32_t disconnects, connect_failures, subscribe_failures;
+  uint32_t max_gap_ms, early;
+  int last_reason;
 };
 SensorStats sensor_stats(size_t slot);
 
