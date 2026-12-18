@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+      - name: Установка PlatformIO
+        run: uv tool install platformio==6.2.0
+      - name: Тесты (native)
+        run: pio test -e native
+      - name: Сборка прошивки (ESP32-S3)
+        run: pio run -e esp32s3
+      - name: Сборка теста TFT и сенсора
+        run: pio run -e tft_test
+      - name: Сборка регистратора с TFT
+        run: pio run -e esp32s3_tft -e esp32s3_tft_trio
+      - name: Сборка с демонстрационной конфигурацией SNTP
+        run: |
+          project=$(mktemp -d)
+          git archive HEAD platformio.ini include/app_config.h include/secrets.example.h src lib/hrlog | tar -x -C "$project"
+          cd "$project"
+          cp include/secrets.example.h include/secrets.h
+          pio run -e esp32s3
