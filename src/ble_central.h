@@ -12,7 +12,7 @@ namespace ble_central {
 bool begin(QueueHandle_t samples);
 // Вызывать из loop(): подключает найденные датчики и перезапускает сканирование.
 void poll();
-bool is_connected(size_t slot);
+bool is_connecting(size_t slot);
 
 // Счётчики с момента старта
 struct Stats {

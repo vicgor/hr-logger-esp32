@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include <cstdlib>
 #include <cstring>
 
 #include "csv_row.h"
@@ -370,6 +371,25 @@ static void test_dashboard_freshness_and_reconnect() {
   TEST_ASSERT_EQUAL_STRING("WAIT", r.label(16));
 }
 
+static void test_first_sample_after_subscription() {
+  LinkState link;
+  Row row;
+  HrmPacket packet;
+  packet.hr = 72;
+  link.begin();
+  row.connect(link.connecting(), 10);
+  TEST_ASSERT_TRUE(link.confirm());
+  row.measure(10, packet);
+  TEST_ASSERT_EQUAL_STRING("LIVE", row.label(10));
+  TEST_ASSERT_EQUAL(72, row.hr);
+  link.cancel();
+  link.begin();
+  link.cancel();
+  row.connect(link.connecting(), 20);
+  TEST_ASSERT_FALSE(link.confirm());
+  TEST_ASSERT_EQUAL_STRING("OFF", row.label(20));
+}
+
 static void test_dashboard_last_rr() {
   Row r;
   r.connect(true, 1);
@@ -483,8 +503,27 @@ static void test_sync_failure_preserves_checkpoint() {
 }
 
 static void test_reject_existing_session() {
-  // A pre-existing path must never be reused.
-  TEST_ASSERT_EQUAL(-1, create_session("."));
+  char path[] = "hrlog-test-XXXXXX";
+  const int fd = ::mkstemp(path);
+  TEST_ASSERT_TRUE(fd >= 0);
+  const int empty = create_session(path);
+  if (empty >= 0) ::close(empty);
+  constexpr char data[] = "t,device\n1.0000,sensor\n";
+  const auto written = ::write(fd, data, sizeof(data) - 1);
+  const int existing = create_session(path);
+  if (existing >= 0) ::close(existing);
+  ::close(fd);
+  const int check = ::open(path, O_RDONLY);
+  char actual[sizeof(data)]{};
+  const auto count = ::read(check, actual, sizeof(actual));
+  if (check >= 0) ::close(check);
+  const int cleanup = ::unlink(path);  // Only the fixture created by mkstemp.
+  TEST_ASSERT_EQUAL(0, cleanup);
+  TEST_ASSERT_EQUAL(-1, empty);
+  TEST_ASSERT_EQUAL(sizeof(data) - 1, written);
+  TEST_ASSERT_EQUAL(-1, existing);
+  TEST_ASSERT_EQUAL(written, count);
+  TEST_ASSERT_EQUAL_MEMORY(data, actual, sizeof(data) - 1);
 }
 
 static void test_diagnostic_capacity() {
@@ -590,6 +629,7 @@ int main() {
   RUN_TEST(test_dashboard_fatal_error);
   RUN_TEST(test_dashboard_degraded);
   RUN_TEST(test_dashboard_freshness_and_reconnect);
+  RUN_TEST(test_first_sample_after_subscription);
   RUN_TEST(test_dashboard_last_rr);
   RUN_TEST(test_sensor_config);
   RUN_TEST(test_session_binding);

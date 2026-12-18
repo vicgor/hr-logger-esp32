@@ -125,9 +125,8 @@ void begin(int64_t start_us) {
 void connection(size_t slot, bool online) {
   const auto now = esp_timer_get_time();
   portENTER_CRITICAL(&mux);
-  // A disconnect can cancel the link between confirmation and this update.
-  // Read only the atomic link state while holding the display lock.
-  state.rows[slot].connect(online && ble_central::is_connected(slot), now);
+  // A disconnect that already cleared the row must not be undone by a late setup.
+  state.rows[slot].connect(online && ble_central::is_connecting(slot), now);
   portEXIT_CRITICAL(&mux);
 }
 

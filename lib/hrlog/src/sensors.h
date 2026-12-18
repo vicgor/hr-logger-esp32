@@ -65,6 +65,7 @@ class LinkState {
  public:
   void begin() { phase = Phase::Connecting; }
   void cancel() { phase = Phase::Idle; }
+  bool connecting() const { return phase == Phase::Connecting; }
   bool active() const { return phase == Phase::Active; }
   bool confirm() {
     Phase expected = Phase::Connecting;

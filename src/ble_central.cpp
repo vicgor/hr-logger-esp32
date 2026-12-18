@@ -114,6 +114,8 @@ class ClientCallbacks : public NimBLEClientCallbacks {
 } g_client_cb;
 
 void on_notify(size_t slot, const uint8_t* data, size_t len) {
+  // A callback that started before confirmation stays early even if preempted.
+  const bool active = g_link[slot].active();
   Sample s;
   s.t_us = esp_timer_get_time();  // единые часы для всех датчиков
   g_counters[slot].packets.fetch_add(1, std::memory_order_relaxed);
@@ -123,7 +125,7 @@ void on_notify(size_t slot, const uint8_t* data, size_t len) {
   counters.previous_us = s.t_us;
   if (gap > counters.max_gap_ms) counters.max_gap_ms = gap;
   if (len > sizeof(s.data)) ++g_truncated;
-  if (!g_link[slot].active()) {
+  if (!active) {
     ++g_counters[slot].early;
     return;
   }
@@ -170,12 +172,13 @@ bool connect_slot(size_t slot, const NimBLEAddress& addr) {
     return false;
   }
   const auto peer = identity(addr);
+#ifdef HR_DISPLAY
+  // Initialize the row before Active lets the writer receive the first sample.
+  dashboard::connection(slot, true);
+#endif
   portENTER_CRITICAL(&g_mux);
   const bool confirmed = g_bindings.confirm(slot, peer, g_link[slot]);
   portEXIT_CRITICAL(&g_mux);
-#ifdef HR_DISPLAY
-  if (confirmed) dashboard::connection(slot, true);
-#endif
   return confirmed;
 }
 
@@ -254,7 +257,7 @@ void poll() {
   g_next_scan_ms = now + kScanBurstMs + kScanPauseMs;
 }
 
-bool is_connected(size_t slot) { return slot < kSensorCount && slot_connected(slot); }
+bool is_connecting(size_t slot) { return slot < kSensorCount && g_link[slot].connecting(); }
 
 SensorStats sensor_stats(size_t slot) {
   if (slot >= kSensorCount) return {};
