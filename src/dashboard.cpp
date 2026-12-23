@@ -5,6 +5,9 @@
 #include <esp_timer.h>
 #include <cstring>
 #include <atomic>
+#ifdef HR_TOUCH_PROBE
+#include "touch_gpio.h"
+#endif
 
 #include "app_config.h"
 #include "ble_central.h"
@@ -108,13 +111,42 @@ std::atomic<int> stack_free{-1};
 
 void display_task(void*) {
   layout();
+#ifdef HR_TOUCH_PROBE
+  xpt2046::Gpio pins;
+  pins.begin();
+  xpt2046::Driver<xpt2046::Gpio> touch(pins);
+  uint32_t samples = 0, contacts = 0, max_us = 0;
+  uint32_t last_log = millis(), last_frame = last_log - 250;
+  bool was_down = false;
+#endif
   for (;;) {
+#ifdef HR_TOUCH_PROBE
+    if (samples) delay(20);
+    const uint32_t before = micros();
+    const auto sample = touch.read();
+    const uint32_t duration = micros() - before;
+    if (duration > max_us) max_us = duration;
+    ++samples;
+    if (sample.down && !was_down) ++contacts;
+    was_down = sample.down;
+    const uint32_t now = millis();
+    if (now - last_log >= 5000) {
+      storage::log_event("# touch: samples=%lu edges=%lu max_us=%lu down=%d",
+                         (unsigned long)samples, (unsigned long)contacts,
+                         (unsigned long)max_us, int(sample.down));
+      last_log = now;
+    }
+    if (now - last_frame < 250) continue;
+    last_frame = now;
+#endif
     portENTER_CRITICAL(&mux);
     const State snapshot = state;
     portEXIT_CRITICAL(&mux);
     render(snapshot);
     stack_free.store(uxTaskGetStackHighWaterMark(nullptr), std::memory_order_relaxed);
+#ifndef HR_TOUCH_PROBE
     delay(250);
+#endif
   }
 }
 }  // namespace

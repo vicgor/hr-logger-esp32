@@ -1,42 +1,18 @@
 // Standalone Goouuu display and touch diagnostic. No BLE or SD access.
 #include <Arduino.h>
-#include <SPI.h>
+#include "touch_gpio.h"
 #include "tft_driver.h"
 
 namespace {
 TFT_eSPI lcd;
-SPIClass touch(HSPI);
-constexpr int kClock = 42, kMiso = 41, kMosi = 2, kCs = 1;
+xpt2046::Gpio pins;
+xpt2046::Driver<xpt2046::Gpio> touch(pins);
+using xpt2046::Point;
 constexpr int kMargin = 24;
-struct Point {
-  int x, y;
-};
-Point targets[4];
+Point targets[3];
 Point raw[3];
 int step = 0;
 int determinant = 0;
-
-// XPT2046 differential conversions, 12 bits. Keep ADC on until the last read.
-int read_adc(uint8_t command) {
-  touch.transfer(command);
-  return (touch.transfer16(0) >> 3) & 0xFFF;
-}
-
-bool sample(Point& p, int& pressure) {
-  touch.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-  digitalWrite(kCs, LOW);
-  const int z1 = read_adc(0xB1);
-  const int z2 = read_adc(0xC1);
-  read_adc(0xD1);
-  p.x = read_adc(0xD1);
-  read_adc(0x91);
-  p.y = read_adc(0x90);
-  digitalWrite(kCs, HIGH);
-  touch.endTransaction();
-  pressure = z1 + 4095 - z2;
-  return z1 > 0 && z2 < 4095 && pressure > 350 &&
-         p.x > 0 && p.x < 4095 && p.y > 0 && p.y < 4095;
-}
 
 Point delta(Point a, Point b) { return {a.x - b.x, a.y - b.y}; }
 int cross(Point a, Point b) { return a.x * b.y - a.y * b.x; }
@@ -54,23 +30,23 @@ void prompt() {
   lcd.fillScreen(TFT_BLACK);
   lcd.drawRect(0, 0, lcd.width(), lcd.height(), TFT_WHITE);
   lcd.setTextColor(TFT_WHITE, TFT_BLACK);
-  lcd.drawString(step < 3 ? "Tap each ring and release" : "Check bottom right", 40, 82, 2);
-  lcd.drawString(step < 3 ? "Calibration" : "Then draw to test", 40, 105, 2);
-  lcd.drawCircle(targets[step].x, targets[step].y, 12, TFT_CYAN);
-  lcd.fillCircle(targets[step].x, targets[step].y, 2, TFT_WHITE);
-  Serial.printf("# target %d: %d,%d\n", step + 1, targets[step].x, targets[step].y);
+  const bool calibrating = step < 3;
+  const auto target = calibrating ? targets[step] : xpt2046::check_target(step - 3);
+  lcd.drawString(calibrating ? "Calibration" : "Check 9 points", 40, 64, 2);
+  lcd.drawString("Tap ring and release", 40, 84, 2);
+  lcd.drawCircle(target.x, target.y, 12, TFT_CYAN);
+  lcd.fillCircle(target.x, target.y, 2, TFT_WHITE);
+  Serial.printf("# target %d: %d,%d\n", step + 1, target.x, target.y);
 }
 }  // namespace
 
 void setup() {
   Serial.begin(115200);
   delay(1200);
-  Serial.println("# TFT ILI9341 FSPI / touch XPT2046 HSPI");
-  pinMode(kCs, OUTPUT);
-  digitalWrite(kCs, HIGH);
+  Serial.println("# TFT ILI9341 FSPI / touch XPT2046 software SPI");
+  pins.begin();
   lcd.init();
   Serial.println("# lcd.init returned");
-  touch.begin(kClock, kMiso, kMosi, kCs);
   Serial.println("# starting color test");
   const uint16_t colors[] = {TFT_RED, TFT_GREEN, TFT_BLUE, TFT_WHITE};
   for (int i = 0; i < 4; ++i) {
@@ -87,7 +63,6 @@ void setup() {
   targets[0] = {kMargin, kMargin};
   targets[1] = {right, kMargin};
   targets[2] = {kMargin, bottom};
-  targets[3] = {right, bottom};
   prompt();
 }
 
@@ -96,21 +71,24 @@ void loop() {
   static bool wait_release = true;
   static uint32_t last_report = 0;
   delay(20);
-  Point p;
-  int pressure;
-  const bool down = sample(p, pressure);
+  const auto reading = touch.read();
+  const Point p = reading.raw;
+  const bool down = reading.down;
   const uint32_t now = millis();
   if (now - last_report >= (down ? 150u : 2000u)) {
-    Serial.printf("# raw x=%d y=%d z=%d down=%d\n", p.x, p.y, pressure, down);
+    Serial.printf("# raw x=%d y=%d z=%d down=%d\n", p.x, p.y, reading.pressure, down);
     last_report = now;
   }
   if (!down) {
     hits = 0;
-    if (++misses >= 4) wait_release = false;
+    if (misses < 4) ++misses;
+    if (misses >= 4) wait_release = false;
     return;
   }
   misses = 0;
-  if (wait_release || ++hits < 3) return;
+  if (step < 0 || wait_release) return;
+  if (hits < 3) ++hits;
+  if (hits < 3) return;
   if (step < 3) {
     wait_release = true;
     raw[step++] = p;
@@ -125,16 +103,22 @@ void loop() {
     return;
   }
   const Point pixel = map_touch(p);
-  if (step == 3) {
-    const Point error = delta(pixel, targets[3]);
-    const bool ok = error.x * error.x + error.y * error.y <= 12 * 12;
-    Serial.printf("# check x=%d y=%d %s\n", pixel.x, pixel.y, ok ? "PASS" : "MISS");
+  if (step < 12) {
+    const auto target = xpt2046::check_target(step - 3);
+    const bool ok = xpt2046::within_tolerance(pixel, target);
+    Serial.printf("# check %d/9 x=%d y=%d %s\n", step - 2, pixel.x, pixel.y,
+                  ok ? "OK" : "MISS");
     wait_release = true;
     if (!ok) {
-      lcd.drawString("Miss: retry or RESET", 40, 130, 2);
+      lcd.fillScreen(TFT_BLACK);
+      lcd.drawString("MISS   RESET to repeat", 40, 100, 2);
+      step = -1;
       return;
     }
-    ++step;
+    if (++step < 12) {
+      prompt();
+      return;
+    }
     lcd.fillScreen(TFT_BLACK);
     lcd.drawString("PASS   Draw to test   RESET to repeat", 12, 8, 2);
   }
