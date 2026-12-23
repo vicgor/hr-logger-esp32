@@ -1,22 +1,26 @@
+// CSV goes to USB CDC and the optional SD card. After setup only hr_writer
+// writes to Serial. Other tasks enqueue events to preserve CSV line boundaries.
 #pragma once
 #include <cstddef>
+#include "app_config.h"
 #include "recording.h"
 #include "recording_metrics.h"
 
 namespace storage {
-// Writer-owned session maxima and last failures. USB includes diagnostics.
-struct IoStats {
-  hrlog::MaxDuration write, sync, usb;
-  int write_errno = 0, sync_errno = 0, close_errno = 0;
-  size_t expected = 0, actual = 0;  // Last short SD write only.
-};
-const IoStats& io_stats();  // Writer only.
+
+// Only hr_writer produces and drains periodic reports.
+using Report = hrlog::Report<kSensorCount>;
+Report* begin_report();
+const hrlog::IoStats& io_stats();
+
 void begin();
 // Only hr_writer writes CSV after initialization.
-void write_line(const char* line, size_t len);
-// Nonblocking diagnostics from any task.
+// Completion time of a full SD write in us, or -1. Durability requires fsync.
+int64_t write_line(const char* line, size_t len);
+
+// Nonblocking diagnostics from any task. Overflow is counted by the writer log.
 void log_event(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
-void poll();
+void poll();  // Sync due writes and service at most one diagnostic.
 bool has_sd();
 const hrlog::RecordingStats& stats();  // Writer only.
 }  // namespace storage

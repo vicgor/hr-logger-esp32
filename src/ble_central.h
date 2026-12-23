@@ -27,6 +27,7 @@ struct SensorStats {
   uint32_t disconnects, connect_failures, subscribe_failures;
   uint32_t max_gap_ms, early;
   int last_reason;
+  uint32_t queue_dropped;
 };
 SensorStats sensor_stats(size_t slot);
 

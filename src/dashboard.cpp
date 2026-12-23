@@ -4,6 +4,7 @@
 #include "tft_driver.h"
 #include <esp_timer.h>
 #include <cstring>
+#include <atomic>
 
 #include "app_config.h"
 #include "ble_central.h"
@@ -103,6 +104,8 @@ void render(const State& snapshot) {
   heap.draw(164, 217, 150, 1, TFT_WHITE, buf);
 }
 
+std::atomic<int> stack_free{-1};
+
 void display_task(void*) {
   layout();
   for (;;) {
@@ -110,10 +113,13 @@ void display_task(void*) {
     const State snapshot = state;
     portEXIT_CRITICAL(&mux);
     render(snapshot);
+    stack_free.store(uxTaskGetStackHighWaterMark(nullptr), std::memory_order_relaxed);
     delay(250);
   }
 }
 }  // namespace
+
+int stack_min_free() { return stack_free.load(std::memory_order_relaxed); }
 
 void begin(int64_t start_us) {
   start = start_us;
