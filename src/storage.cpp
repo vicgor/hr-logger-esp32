@@ -3,9 +3,11 @@
 #include <Arduino.h>
 #include <SD.h>
 #include <SPI.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
+#include <cerrno>
 #include <cstdarg>
 #include <cstring>
 #include <string>
@@ -19,7 +21,7 @@ namespace storage {
 namespace {
 
 struct LogLine {
-  char text[96];
+  char text[Report::line_size];
 };
 
 constexpr char kMount[] = "/sd";
@@ -31,22 +33,26 @@ SPIClass& sd_bus = SPI;
 #endif
 using hrlog::SdState;
 hrlog::RecordingStats output;
+hrlog::IoStats io;
+Report report;
 uint32_t g_last_flush_ms = 0;
 QueueHandle_t g_log_queue = nullptr;
 portMUX_TYPE g_log_mux = portMUX_INITIALIZER_UNLOCKED;
 uint32_t g_log_dropped = 0;
 uint32_t g_log_dropped_reported = 0;
-
 hrlog::LineWriter usb;
 
 size_t send_usb(const uint8_t* bytes, size_t length) {
   return usb.send(bytes, length, [](const uint8_t* data, size_t len) {
-    return Serial.write(data, len);
+    const auto start = esp_timer_get_time();
+    const auto n = Serial.write(data, len);
+    io.usb.observe(start, esp_timer_get_time());
+    return n;
   });
 }
 
 void stop_sd(const char* operation) {
-  ::close(g_fd);
+  if (::close(g_fd) < 0) io.close_errno = errno;
   g_fd = -1;
   log_event("# sd: %s failed, logging to USB only", operation);
 }
@@ -56,36 +62,44 @@ void sync_sd(bool header = false) {
   const uint32_t now = millis();
   if (!header && (output.sd_rows == output.sd_synced ||
                   now - g_last_flush_ms < kFlushIntervalMs)) return;
-  output.sync_result(::fsync(g_fd) == 0);
+  const auto start = esp_timer_get_time();
+  const int result = ::fsync(g_fd);
+  const int error = result < 0 ? errno : 0;
+  io.synced(start, esp_timer_get_time(), error);
+  output.sync_result(result == 0);
   g_last_flush_ms = now;
   if (!has_sd()) stop_sd("sync");
 }
 
-// Строка вместе с '\n' одним вызовом: в USB CDC и на карту
-void write_raw(const char* line, size_t len, bool header = false) {
-  if (!header && !output.accept(len)) return;
+// Emit a complete CSV line in a single call per output.
+int64_t write_raw(const char* line, size_t len, bool header = false) {
+  if (!header && !output.accept(len)) return -1;
+  int64_t completed = -1;
   static_assert(std::char_traits<char>::length(hrlog::kCsvHeader) < hrlog::kCsvCapacity);
   char buf[hrlog::kCsvCapacity];
   memcpy(buf, line, len);
   buf[len++] = '\n';
   const auto* bytes = reinterpret_cast<const uint8_t*>(buf);
   if (has_sd()) {
+    const auto start = esp_timer_get_time();
     const auto count = ::write(g_fd, bytes, len);
+    const int error = count < 0 ? errno : 0;
+    completed = io.written(start, esp_timer_get_time(), count, len, error);
     output.sd_result(count < 0 ? 0 : size_t(count), len, header);
     if (!has_sd()) stop_sd("write");
     else sync_sd(header);
   }
   const bool online = static_cast<bool>(Serial);
   output.usb_result(online, online ? send_usb(bytes, len) : 0, len, header);
+  return completed;
 }
 
-// One diagnostic per writer pass, including the drop summary. Reserve space for a
-// maximum-length queued line before attempting to dequeue it.
+// At most one diagnostic per writer pass. Reserve room before removing a line.
 void service_log() {
-  if (!g_log_queue) return;
   LogLine msg;
   if (!Serial) {
-    xQueueReceive(g_log_queue, &msg, 0);
+    report.next = report.count;  // Do not replay a stale report on reconnect.
+    if (g_log_queue) xQueueReceive(g_log_queue, &msg, 0);
     return;
   }
   const int room = Serial.availableForWrite();
@@ -100,13 +114,17 @@ void service_log() {
     if (n > 0 && size_t(n) < sizeof(msg.text) &&
         hrlog::diagnostic_fits(room, n, usb.interrupted)) {
       last_report = now;
-      g_log_dropped_reported = dropped;
-      send_usb(reinterpret_cast<const uint8_t*>(msg.text), n);
+      if (send_usb(reinterpret_cast<const uint8_t*>(msg.text), n) == size_t(n))
+        g_log_dropped_reported = dropped;
     }
     return;
   }
   if (!hrlog::diagnostic_fits(room, sizeof(msg.text), usb.interrupted)) return;
-  if (xQueueReceive(g_log_queue, &msg, 0) != pdTRUE) return;
+  if (const char* line = report.pop()) {
+    memcpy(msg.text, line, sizeof(msg.text));
+  } else if (!g_log_queue || xQueueReceive(g_log_queue, &msg, 0) != pdTRUE) {
+    return;
+  }
   const size_t len = strnlen(msg.text, sizeof(msg.text));
   if (len < sizeof(msg.text)) {
     msg.text[len] = '\n';
@@ -142,7 +160,11 @@ void begin() {
   service_log();
 }
 
-void write_line(const char* line, size_t len) { write_raw(line, len); }
+Report* begin_report() {
+  return Serial && report.begin() ? &report : nullptr;
+}
+
+int64_t write_line(const char* line, size_t len) { return write_raw(line, len); }
 
 void log_event(const char* fmt, ...) {
   if (g_log_queue == nullptr) return;
@@ -153,7 +175,7 @@ void log_event(const char* fmt, ...) {
   va_end(args);
   if (count < 0 || static_cast<size_t>(count) >= sizeof(msg.text) ||
       xQueueSend(g_log_queue, &msg, 0) != pdTRUE) {
-    // Счётчик меняют все отправители сообщений.
+    // All producers share this counter.
     portENTER_CRITICAL(&g_log_mux);
     g_log_dropped = g_log_dropped + 1;
     portEXIT_CRITICAL(&g_log_mux);
@@ -167,5 +189,5 @@ void poll() {
 
 bool has_sd() { return output.sd == SdState::Active; }
 const hrlog::RecordingStats& stats() { return output; }
-
+const hrlog::IoStats& io_stats() { return io; }
 }  // namespace storage

@@ -31,7 +31,7 @@ jobs:
       - name: Сборка с демонстрационной конфигурацией SNTP
         run: |
           project=$(mktemp -d)
-          git archive HEAD platformio.ini include/app_config.h include/secrets.example.h src lib/hrlog | tar -x -C "$project"
+          git archive HEAD platformio.ini include/app_config.h include/recording_metrics.h include/secrets.example.h src lib/hrlog | tar -x -C "$project"
           cd "$project"
           cp include/secrets.example.h include/secrets.h
           pio run -e esp32s3

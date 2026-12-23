@@ -36,6 +36,7 @@ hrlog::Retry g_retry[kSensorCount];  // protected by g_mux
 std::atomic<uint32_t> g_queue_dropped{0};
 std::atomic<uint32_t> g_truncated{0};
 struct SensorCounters {
+  std::atomic<uint32_t> queue_dropped{0};
   std::atomic<uint32_t> early{0}, disconnects{0}, connect_failures{0}, subscribe_failures{0};
   std::atomic<int> last_reason{0};
   std::atomic<uint32_t> max_gap_ms{0};
@@ -136,6 +137,7 @@ void on_notify(size_t slot, const uint8_t* data, size_t len) {
   memcpy(s.data, data, s.len);
   // Очередь полна — пакет теряется, BLE не блокируем, но потерю считаем
   if (xQueueSend(g_queue, &s, 0) != pdTRUE) {
+    counters.queue_dropped.fetch_add(1, std::memory_order_relaxed);
     g_queue_dropped.fetch_add(1, std::memory_order_relaxed);
   }
 }
@@ -267,7 +269,8 @@ SensorStats sensor_stats(size_t slot) {
           subscriptions > 0 ? subscriptions - 1 : 0,
           counters.disconnects.load(), counters.connect_failures.load(),
           counters.subscribe_failures.load(), counters.max_gap_ms.load(),
-          counters.early.load(), counters.last_reason.load()};
+          counters.early.load(), counters.last_reason.load(),
+          counters.queue_dropped.load(std::memory_order_relaxed)};
 }
 
 Stats stats() {
