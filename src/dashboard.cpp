@@ -7,6 +7,7 @@
 #include <atomic>
 #ifdef HR_TOUCH_PROBE
 #include "touch_gpio.h"
+#include "touch_probe.h"
 #endif
 
 #include "app_config.h"
@@ -115,25 +116,19 @@ void display_task(void*) {
   xpt2046::Gpio pins;
   pins.begin();
   xpt2046::Driver<xpt2046::Gpio> touch(pins);
-  uint32_t samples = 0, contacts = 0, max_us = 0;
+  xpt2046::Probe probe;
   uint32_t last_log = millis(), last_frame = last_log - 250;
-  bool was_down = false;
 #endif
   for (;;) {
 #ifdef HR_TOUCH_PROBE
-    if (samples) delay(20);
+    if (probe.started) delay(20);
     const uint32_t before = micros();
     const auto sample = touch.read();
     const uint32_t duration = micros() - before;
-    if (duration > max_us) max_us = duration;
-    ++samples;
-    if (sample.down && !was_down) ++contacts;
-    was_down = sample.down;
+    probe.observe(before, duration, sample.down);
     const uint32_t now = millis();
     if (now - last_log >= 5000) {
-      storage::log_event("# touch: samples=%lu edges=%lu max_us=%lu down=%d",
-                         (unsigned long)samples, (unsigned long)contacts,
-                         (unsigned long)max_us, int(sample.down));
+      probe.report(storage::log_event);
       last_log = now;
     }
     if (now - last_frame < 250) continue;

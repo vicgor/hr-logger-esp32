@@ -17,7 +17,7 @@ struct Gpio {
     digitalWrite(clk, LOW);
     pinMode(din, OUTPUT);
     digitalWrite(din, LOW);
-    pinMode(dout, INPUT);
+    pinMode(dout, INPUT_PULLDOWN);
   }
 
   void select(bool active) {

@@ -50,16 +50,4 @@ class Driver {
   }
   Pins& pins_;
 };
-
-inline Point check_target(int index) {
-  constexpr int xs[] = {24, 160, 295};
-  constexpr int ys[] = {24, 120, 215};
-  return {xs[index % 3], ys[index / 3]};
-}
-
-inline bool within_tolerance(Point p, Point target) {
-  const int64_t dx = int64_t(p.x) - target.x;
-  const int64_t dy = int64_t(p.y) - target.y;
-  return dx * dx + dy * dy <= 25;
-}
 }  // namespace xpt2046
