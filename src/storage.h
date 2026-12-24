@@ -6,7 +6,20 @@
 #include "recording.h"
 #include "recording_metrics.h"
 
+#ifdef HR_DISPLAY
+#include "event_file.h"
+#endif
+
 namespace storage {
+#ifdef HR_DISPLAY
+// Writer task only.
+void begin_events();
+void service_events(int64_t start_us, int64_t utc_boot_ms);
+// UI task only. Submit once after a successful begin(). Failure settles the attempt.
+bool events_available();
+bool submit_event(hrlog::EventModel& model, const hrlog::EventRequest& request);
+bool receive_event(hrlog::EventReply& reply);
+#endif
 
 // Only hr_writer produces and drains periodic reports.
 using Report = hrlog::Report<kSensorCount>;

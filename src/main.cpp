@@ -112,6 +112,9 @@ void report_stats() {
 
 // После setup() только эта задача пишет в Serial и на карту.
 void writer_task(void*) {
+#ifdef HR_DISPLAY
+  storage::begin_events();
+#endif
   for (;;) {
     Sample s;
     depth.observe(uxQueueMessagesWaiting(g_samples));
@@ -128,6 +131,7 @@ void writer_task(void*) {
     report_stats();
     storage::poll();
 #ifdef HR_DISPLAY
+    storage::service_events(g_session_start_us, g_utc_at_boot_ms);
     dashboard::status(g_parse_errors, storage::stats());
 #endif
   }

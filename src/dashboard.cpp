@@ -13,6 +13,9 @@
 #include "app_config.h"
 #include "ble_central.h"
 #include "storage.h"
+#ifdef HR_EVENT_PROBE
+#include "event_probe.h"
+#endif
 
 namespace dashboard {
 namespace {
@@ -69,7 +72,10 @@ void layout() {
 
 void render(const State& snapshot) {
   static Field link[kSensorCount], bpm[kSensorCount], rr[kSensorCount];
-  static Field timer, output, heap, lost, cut, errors;
+  static Field timer, output, lost, cut;
+#ifndef HR_EVENT_PROBE
+  static Field heap, errors;
+#endif
   const int64_t now = esp_timer_get_time();
   char buf[32];
   const unsigned sec = (now - start) / 1000000;
@@ -103,9 +109,29 @@ void render(const State& snapshot) {
   };
   counter(lost, 8, 196, "Queue drops", stats.queue_dropped);
   counter(cut, 164, 196, "Truncated", stats.truncated);
+#ifdef HR_EVENT_PROBE
+  static hrlog::EventProbe probe;
+  static Field progress;
+  static uint64_t last_report = 0;
+  const uint64_t ms = now / 1000;
+  const bool finished = probe.done();
+  const unsigned before = probe.saved();
+  if (ready) {
+    probe.poll(ms, storage::events_available(), storage::submit_event, storage::receive_event);
+  }
+  snprintf(buf, sizeof(buf), "EV %u/100 %s", probe.saved(), probe.status());
+  progress.draw(8, 217, 304, 1, probe.done() && probe.saved() != probe.count ?
+                TFT_RED : kAccent, buf);
+  if ((!finished && probe.done()) || (before != probe.saved() && probe.saved() % 10 == 0) ||
+      ms - last_report >= 5000) {
+    storage::log_event("# event_probe: %s", buf);
+    last_report = ms;
+  }
+#else
   counter(errors, 8, 217, "Parse errors", snapshot.errors);
   snprintf(buf, sizeof(buf), "Free heap %u KiB", unsigned(ESP.getFreeHeap() / 1024));
   heap.draw(164, 217, 150, 1, TFT_WHITE, buf);
+#endif
 }
 
 std::atomic<int> stack_free{-1};

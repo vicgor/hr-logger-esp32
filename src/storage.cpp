@@ -1,6 +1,9 @@
 #include "storage.h"
 
 #include <Arduino.h>
+#ifdef HR_DISPLAY
+#include <atomic>
+#endif
 #include <SD.h>
 #include <SPI.h>
 #include <esp_timer.h>
@@ -27,6 +30,12 @@ struct LogLine {
 constexpr char kMount[] = "/sd";
 int g_fd = -1;
 #ifdef HR_DISPLAY
+char event_name_sd[20]{};
+int event_fd = -1;
+QueueHandle_t event_requests = nullptr, event_replies = nullptr;
+std::atomic<bool> events_ready{false};
+bool awaiting_reply = false;
+hrlog::EventWriter event_writer;
 SPIClass sd_bus(HSPI);  // FSPI belongs to TFT_eSPI.
 #else
 SPIClass& sd_bus = SPI;
@@ -52,6 +61,11 @@ size_t send_usb(const uint8_t* bytes, size_t length) {
 }
 
 void stop_sd(const char* operation) {
+#ifdef HR_DISPLAY
+  events_ready.store(false);
+  if (event_fd >= 0) ::close(event_fd);
+  event_fd = -1;
+#endif
   if (::close(g_fd) < 0) io.close_errno = errno;
   g_fd = -1;
   log_event("# sd: %s failed, logging to USB only", operation);
@@ -144,7 +158,13 @@ void begin() {
   if (SD.begin(kSdCs, sd_bus, 4000000, kMount)) {
     output.sd = SdState::OpenFailed;
     char name[16];
-    if (hrlog::next_session_path(name, [](const char* path) { return SD.exists(path); })) {
+    const auto exists = [](const char* path) { return SD.exists(path); };
+#ifdef HR_DISPLAY
+    const bool found = hrlog::next_session_pair(name, event_name_sd, exists);
+#else
+    const bool found = hrlog::next_session_path(name, exists);
+#endif
+    if (found) {
       char path[sizeof(kMount) + sizeof(name)];
       const int n = snprintf(path, sizeof(path), "%s%s", kMount, name);
       if (n > 0 && size_t(n) < sizeof(path)) g_fd = hrlog::create_session(path);
@@ -159,6 +179,69 @@ void begin() {
   write_raw(hrlog::kCsvHeader, strlen(hrlog::kCsvHeader), true);
   service_log();
 }
+
+#ifdef HR_DISPLAY
+void begin_events() {
+  if (!has_sd()) return;
+  event_requests = xQueueCreate(1, sizeof(hrlog::EventRequest));
+  event_replies = xQueueCreate(1, sizeof(hrlog::EventReply));
+  if (!event_requests || !event_replies) {
+    if (event_requests) vQueueDelete(event_requests);
+    if (event_replies) vQueueDelete(event_replies);
+    event_requests = event_replies = nullptr;
+    log_event("# events: queue unavailable");
+    return;
+  }
+  char path[sizeof(kMount) + sizeof(event_name_sd)];
+  snprintf(path, sizeof(path), "%s%s", kMount, event_name_sd);
+  event_fd = hrlog::create_session(path);
+  constexpr size_t len = sizeof(hrlog::kEventHeader) - 1;
+  if (event_fd < 0 || ::write(event_fd, hrlog::kEventHeader, len) != ssize_t(len) ||
+      ::fsync(event_fd) != 0) {
+    if (event_fd >= 0) ::close(event_fd);
+    event_fd = -1;
+    log_event("# events: initialization failed");
+    return;
+  }
+  log_event("# events: %s", event_name_sd);
+  events_ready.store(true);
+}
+
+bool events_available() { return events_ready.load(); }
+
+// Only the UI task submits and receives. Keep one slot reserved for its reply.
+bool submit_event(hrlog::EventModel& model, const hrlog::EventRequest& request) {
+  return hrlog::enqueue_event(model, request, awaiting_reply, [](const hrlog::EventRequest& r) {
+    if (!events_available()) return false;
+    awaiting_reply = xQueueSend(event_requests, &r, 0) == pdTRUE;
+    return awaiting_reply;
+  });
+}
+
+bool receive_event(hrlog::EventReply& reply) {
+  if (!awaiting_reply || xQueueReceive(event_replies, &reply, 0) != pdTRUE) return false;
+  awaiting_reply = false;
+  return true;
+}
+
+void service_events(int64_t start_us, int64_t utc_boot_ms) {
+  hrlog::EventRequest request{};
+  if (!event_requests || xQueueReceive(event_requests, &request, 0) != pdTRUE) return;
+  hrlog::EventReply reply{request.attempt, hrlog::EventResult::Rejected};
+  if (events_available()) {
+    reply.result = event_writer.append(request, start_us, utc_boot_ms,
+        [](const char* row, size_t len) { return ::write(event_fd, row, len); },
+        [] { return ::fsync(event_fd) == 0; });
+    if (reply.result == hrlog::EventResult::Uncertain) {
+      events_ready.store(false);
+      ::close(event_fd);
+      event_fd = -1;
+      log_event("# events: write or sync uncertain, disabled");
+    }
+  }
+  xQueueOverwrite(event_replies, &reply);
+}
+#endif
 
 Report* begin_report() {
   return Serial && report.begin() ? &report : nullptr;

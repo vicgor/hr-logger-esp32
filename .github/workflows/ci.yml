@@ -27,7 +27,7 @@ jobs:
       - name: Сборка теста TFT и сенсора
         run: pio run -e tft_test
       - name: Сборка регистратора с TFT
-        run: pio run -e esp32s3_tft -e esp32s3_tft_trio -e touch_probe
+        run: pio run -e esp32s3_tft -e esp32s3_tft_trio -e touch_probe -e event_probe
       - name: Сборка с демонстрационной конфигурацией SNTP
         run: |
           project=$(mktemp -d)
