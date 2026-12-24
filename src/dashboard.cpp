@@ -2,7 +2,6 @@
 
 #include <Arduino.h>
 #include "tft_driver.h"
-#include "tft_layout.h"
 #include "tft_notice.h"
 #include <esp_timer.h>
 #include <cstring>
@@ -22,7 +21,6 @@
 namespace dashboard {
 namespace {
 static_assert(kSensorCount <= 5, "Dashboard supports five sensors");
-using hrlog::Row;
 struct Metrics {
   hrlog::Recorder recorder;
   tft_ui::Loss loss;
@@ -35,12 +33,17 @@ Metrics buffers[3]{};
 uint8_t staging = 1;
 uint8_t displayed = 0;
 
-struct State {
-  Row rows[kSensorCount];
+struct Shared {
+  hrlog::Row rows[kSensorCount];
   hrlog::Startup phase{};
   uint8_t published = 0;
 };
-State state{};
+Shared state{};
+
+struct State {
+  const Shared& frame;
+  const Metrics& metrics;
+};
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 int64_t start;
 TFT_eSPI lcd;
@@ -117,9 +120,9 @@ void render(const State& snapshot) {
   const int64_t now = esp_timer_get_time();
   char buf[32];
   const unsigned sec = (now - start) / 1000000;
-  const auto& metrics = buffers[snapshot.published];
+  const auto& metrics = snapshot.metrics;
   auto recorder = metrics.recorder;
-  recorder.startup = snapshot.phase;
+  recorder.startup = snapshot.frame.phase;
   const bool ready = recorder.startup == hrlog::Startup::Ready;
   const bool error = !ready || recorder.no_output();
   const bool warn = !strcmp(recorder.title(), "WARN");
@@ -131,7 +134,7 @@ void render(const State& snapshot) {
   timer.draw(tft_ui::timer_box(), buf, error ? tft_ui::kMuted : TFT_WHITE, 2);
   output.draw(tft_ui::output_box(), recorder.output(), TFT_WHITE, 2);
   for (size_t i = 0; i < kSensorCount; ++i) {
-    const Row& r = snapshot.rows[i];
+    const auto& r = snapshot.frame.rows[i];
     const auto box = tft_ui::row(i, kSensorCount);
     const auto cells = tft_ui::columns(box);
     const bool valid = r.fresh(now) && r.hr;
@@ -194,10 +197,10 @@ void display_task(void*) {
     last_frame = now;
 #endif
     portENTER_CRITICAL(&mux);
-    const State snapshot = state;
+    const Shared snapshot = state;
     displayed = snapshot.published;
     portEXIT_CRITICAL(&mux);
-    render(snapshot);
+    render({snapshot, buffers[snapshot.published]});
     stack_free.store(uxTaskGetStackHighWaterMark(nullptr), std::memory_order_relaxed);
 #ifndef HR_TOUCH_PROBE
     delay(250);
