@@ -5,6 +5,10 @@
 #include <esp_timer.h>
 #include <cstring>
 #include <atomic>
+#ifdef HR_TOUCH_PROBE
+#include "touch_gpio.h"
+#include "touch_probe.h"
+#endif
 
 #include "app_config.h"
 #include "ble_central.h"
@@ -108,13 +112,36 @@ std::atomic<int> stack_free{-1};
 
 void display_task(void*) {
   layout();
+#ifdef HR_TOUCH_PROBE
+  xpt2046::Gpio pins;
+  pins.begin();
+  xpt2046::Driver<xpt2046::Gpio> touch(pins);
+  xpt2046::Probe probe;
+  uint32_t last_log = millis(), last_frame = last_log - 250;
+#endif
   for (;;) {
+#ifdef HR_TOUCH_PROBE
+    if (probe.started) delay(20);
+    const uint32_t before = micros();
+    const auto sample = touch.read();
+    const uint32_t duration = micros() - before;
+    probe.observe(before, duration, sample.down);
+    const uint32_t now = millis();
+    if (now - last_log >= 5000) {
+      probe.report(storage::log_event);
+      last_log = now;
+    }
+    if (now - last_frame < 250) continue;
+    last_frame = now;
+#endif
     portENTER_CRITICAL(&mux);
     const State snapshot = state;
     portEXIT_CRITICAL(&mux);
     render(snapshot);
     stack_free.store(uxTaskGetStackHighWaterMark(nullptr), std::memory_order_relaxed);
+#ifndef HR_TOUCH_PROBE
     delay(250);
+#endif
   }
 }
 }  // namespace

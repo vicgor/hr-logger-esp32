@@ -14,6 +14,7 @@
 #include "wallclock.h"
 #ifdef HR_DISPLAY
 #include "dashboard.h"
+#include "touch_gpio.h"
 #endif
 
 namespace {
@@ -151,9 +152,7 @@ void setup() {
 
   g_utc_at_boot_ms = wallclock::sync_utc_at_boot_ms();
 #ifdef HR_DISPLAY
-  // Keep the touch controller deselected while the logger is running.
-  pinMode(1, OUTPUT);
-  digitalWrite(1, HIGH);
+  xpt2046::Gpio::deselect();
 #endif
   storage::begin();
 
