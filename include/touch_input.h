@@ -2,6 +2,10 @@
 #include <stdint.h>
 
 namespace tft_input {
+constexpr uint64_t kPressMs = 50;
+constexpr uint64_t kReleaseMs = 60;
+constexpr uint64_t kCooldownMs = 250;
+
 enum class Screen { Startup, Dashboard, Info };
 enum class Button { None, Rest, Move, Walk, Adjust, Artifact, Info, Back };
 
@@ -29,10 +33,18 @@ class TouchInput {
     const bool changed = screen != screen_;
     screen_ = screen;
     if (!down) {
-      state_ = State::Idle;
+      if (state_ == State::Blocked) {
+        release_start_ = now;
+        state_ = State::Releasing;
+      } else if (state_ == State::Releasing) {
+        if (now - release_start_ >= kReleaseMs) state_ = State::Idle;
+      } else {
+        // A break before confirmation restarts the continuous press timer.
+        state_ = State::Idle;
+      }
       return none;
     }
-    if (changed) state_ = State::Blocked;
+    if (changed || state_ == State::Releasing) state_ = State::Blocked;
     if (state_ == State::Blocked) return none;
 
     const Button target = hit_test(screen, marks_enabled, x, y);
@@ -41,7 +53,7 @@ class TouchInput {
       return none;
     }
     if (state_ == State::Idle) {
-      if (accepted_ && now - last_accept_ < 250) {
+      if (accepted_ && now - last_accept_ < kCooldownMs) {
         state_ = State::Blocked;
         return none;
       }
@@ -49,7 +61,7 @@ class TouchInput {
       start_ = now;
       state_ = State::Tracking;
     }
-    if (now - start_ < 50) return none;
+    if (now - start_ < kPressMs) return none;
     state_ = State::Blocked;
     accepted_ = true;
     last_accept_ = now;
@@ -57,11 +69,11 @@ class TouchInput {
   }
 
  private:
-  enum class State { Idle, Tracking, Blocked };
+  enum class State { Idle, Tracking, Blocked, Releasing };
   State state_ = State::Idle;
   Screen screen_ = Screen::Dashboard;
   Button candidate_ = Button::None;
   bool accepted_ = false;
-  uint64_t start_ = 0, last_accept_ = 0;
+  uint64_t start_ = 0, last_accept_ = 0, release_start_ = 0;
 };
 }  // namespace tft_input

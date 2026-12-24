@@ -35,8 +35,9 @@ void navigation() {
   input.poll(60, Screen::Info, false, true, 300, 210);
   TEST_ASSERT_TRUE(input.poll(500, Screen::Info, false, true, 300, 210).button == Button::None);
   input.poll(520, Screen::Info, false, false, 0, 0);
-  input.poll(540, Screen::Info, false, true, 300, 210);
-  TEST_ASSERT_TRUE(input.poll(600, Screen::Info, false, true, 300, 210).button == Button::Back);
+  input.poll(580, Screen::Info, false, false, 0, 0);
+  input.poll(600, Screen::Info, false, true, 300, 210);
+  TEST_ASSERT_TRUE(input.poll(660, Screen::Info, false, true, 300, 210).button == Button::Back);
 }
 
 void debounce_and_hold() {
@@ -57,9 +58,10 @@ void cancel_until_release() {
   input.poll(20, dash, true, true, 106, 180);
   TEST_ASSERT_TRUE(input.poll(80, dash, true, true, 105, 180).button == Button::None);
   input.poll(100, dash, true, false, 0, 0);
-  input.poll(120, dash, false, true, 105, 180);
-  input.poll(140, dash, true, true, 105, 180);
-  TEST_ASSERT_TRUE(input.poll(220, dash, true, true, 105, 180).button == Button::None);
+  input.poll(160, dash, true, false, 0, 0);
+  input.poll(180, dash, false, true, 105, 180);
+  input.poll(200, dash, true, true, 105, 180);
+  TEST_ASSERT_TRUE(input.poll(280, dash, true, true, 105, 180).button == Button::None);
 }
 
 void disabled_during_contact() {
@@ -69,8 +71,9 @@ void disabled_during_contact() {
   input.poll(80, dash, true, true, 110, 210);
   TEST_ASSERT_TRUE(input.poll(140, dash, true, true, 110, 210).button == Button::None);
   input.poll(160, dash, true, false, 0, 0);
-  input.poll(180, dash, true, true, 110, 210);
-  TEST_ASSERT_TRUE(input.poll(240, dash, true, true, 110, 210).button == Button::Artifact);
+  input.poll(220, dash, true, false, 0, 0);
+  input.poll(240, dash, true, true, 110, 210);
+  TEST_ASSERT_TRUE(input.poll(300, dash, true, true, 110, 210).button == Button::Artifact);
 }
 
 void slide_from_outside() {
@@ -79,8 +82,46 @@ void slide_from_outside() {
   input.poll(20, dash, true, true, 250, 160);
   TEST_ASSERT_TRUE(input.poll(80, dash, true, true, 250, 160).button == Button::None);
   input.poll(100, dash, true, false, 0, 0);
-  input.poll(120, dash, true, true, 250, 160);
-  TEST_ASSERT_TRUE(input.poll(180, dash, true, true, 250, 160).button == Button::Walk);
+  input.poll(160, dash, true, false, 0, 0);
+  input.poll(180, dash, true, true, 250, 160);
+  TEST_ASSERT_TRUE(input.poll(240, dash, true, true, 250, 160).button == Button::Walk);
+}
+
+void interrupted_hold() {
+  for (int missing = 1; missing <= 2; ++missing) {
+    TouchInput input;
+    int count = 0;
+    for (int t = 0; t <= 2000; t += 20) {
+      const bool down = t < 500 || t >= 500 + missing * 20;
+      const Press p = input.poll(t, dash, true, down, 40, 180);
+      if (p.button != Button::None) ++count;
+    }
+    TEST_ASSERT_EQUAL_INT(1, count);
+  }
+}
+
+void release_threshold() {
+  TouchInput input;
+  input.poll(0, dash, true, true, 40, 180);
+  TEST_ASSERT_TRUE(input.poll(60, dash, true, true, 40, 180).button == Button::Rest);
+  input.poll(500, dash, true, false, 0, 0);
+  input.poll(559, dash, true, false, 0, 0);
+  input.poll(560, dash, true, true, 40, 180);
+  TEST_ASSERT_TRUE(input.poll(620, dash, true, true, 40, 180).button == Button::None);
+  input.poll(640, dash, true, false, 0, 0);
+  input.poll(700, dash, true, false, 0, 0);
+  input.poll(720, dash, true, true, 40, 180);
+  const Press p = input.poll(780, dash, true, true, 40, 180);
+  TEST_ASSERT_TRUE(p.button == Button::Rest && p.contact_ms == 720);
+}
+
+void cancelled_slide_with_dropout() {
+  TouchInput input;
+  input.poll(0, dash, true, true, 105, 180);
+  input.poll(20, dash, true, true, 106, 180);
+  input.poll(40, dash, true, false, 0, 0);
+  input.poll(60, dash, true, true, 106, 180);
+  TEST_ASSERT_TRUE(input.poll(120, dash, true, true, 106, 180).button == Button::None);
 }
 
 void exact_cooldown() {
@@ -88,6 +129,7 @@ void exact_cooldown() {
   input.poll(0, dash, true, true, 0, 160);
   TEST_ASSERT_TRUE(input.poll(50, dash, true, true, 0, 160).button == Button::Rest);
   input.poll(70, dash, true, false, 0, 0);
+  input.poll(130, dash, true, false, 0, 0);
   input.poll(300, dash, true, true, 0, 160);
   TEST_ASSERT_TRUE(input.poll(350, dash, true, true, 0, 160).button == Button::Rest);
 }
@@ -98,12 +140,14 @@ void separate_presses() {
   input.poll(t, dash, true, true, 160, 180);
   TEST_ASSERT_TRUE(input.poll(t + 60, dash, true, true, 160, 180).button == Button::Move);
   input.poll(t + 80, dash, true, false, 0, 0);
+  input.poll(t + 140, dash, true, false, 0, 0);
   input.poll(t + 309, dash, true, true, 160, 180);
   TEST_ASSERT_TRUE(input.poll(t + 380, dash, true, true, 160, 180).button == Button::None);
   input.poll(t + 400, dash, true, false, 0, 0);
-  input.poll(t + 420, dash, true, true, 160, 180);
-  const Press p = input.poll(t + 480, dash, true, true, 160, 180);
-  TEST_ASSERT_TRUE(p.button == Button::Move && p.contact_ms == t + 420);
+  input.poll(t + 460, dash, true, false, 0, 0);
+  input.poll(t + 480, dash, true, true, 160, 180);
+  const Press p = input.poll(t + 540, dash, true, true, 160, 180);
+  TEST_ASSERT_TRUE(p.button == Button::Move && p.contact_ms == t + 480);
 }
 }  // namespace
 
@@ -115,6 +159,9 @@ int main() {
   RUN_TEST(cancel_until_release);
   RUN_TEST(disabled_during_contact);
   RUN_TEST(slide_from_outside);
+  RUN_TEST(interrupted_hold);
+  RUN_TEST(release_threshold);
+  RUN_TEST(cancelled_slide_with_dropout);
   RUN_TEST(exact_cooldown);
   RUN_TEST(separate_presses);
   return UNITY_END();
