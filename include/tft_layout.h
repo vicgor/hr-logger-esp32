@@ -55,6 +55,16 @@ inline const char* sensor_name(const char* label) {
   return label;
 }
 
+inline void clipped_name(char (&out)[17], Rect field, const char* label) {
+  const char* name = sensor_name(label);
+  size_t i = 0;
+  while (i + 1 < sizeof(out) && int(i + 1) * 6 <= field.w && name[i]) {
+    out[i] = name[i];
+    ++i;
+  }
+  out[i] = '\0';
+}
+
 // GLCD cells include a blank column and a baseline row.
 constexpr int scale(Rect box, int length, int preferred) {
   while (preferred > 1 && (6 * preferred * length > box.w || 8 * preferred > box.h))

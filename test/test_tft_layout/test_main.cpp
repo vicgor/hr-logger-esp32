@@ -126,6 +126,14 @@ void number_fit() {
   TEST_ASSERT_EQUAL_INT(1, scale(output_box(), 11, 2));
 }
 
+void long_name() {
+  char name[17];
+  const auto box = columns(row(0, 5)).name;
+  clipped_name(name, box, "abcdefghijklmnopqrstuv");
+  TEST_ASSERT_EQUAL_STRING("abcdefghijklmnop", name);
+  TEST_ASSERT_TRUE(6 * std::strlen(name) <= unsigned(box.w));
+}
+
 void labels_and_colors() {
   TEST_ASSERT_EQUAL_STRING("Polar H10", sensor_name("h10"));
   TEST_ASSERT_EQUAL_STRING("Apple Watch", sensor_name("apple_watch"));
@@ -143,6 +151,7 @@ int main() {
   RUN_TEST(button_frames);
   RUN_TEST(field_bounds);
   RUN_TEST(number_fit);
+  RUN_TEST(long_name);
   RUN_TEST(labels_and_colors);
   return UNITY_END();
 }

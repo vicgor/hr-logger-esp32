@@ -90,8 +90,10 @@ void layout() {
   text_box(titles.rr, "RR ms", TFT_WHITE, tft_ui::panel, 1);
   for (size_t i = 0; i < kSensorCount; ++i) {
     const auto r = tft_ui::row(i, kSensorCount);
-    text_box(tft_ui::columns(r).name, tft_ui::sensor_name(kSensors[i].label),
-             TFT_WHITE, TFT_BLACK, 1, true);
+    const auto field = tft_ui::columns(r).name;
+    char name[17];
+    tft_ui::clipped_name(name, field, kSensors[i].label);
+    text_box(field, name, TFT_WHITE, TFT_BLACK, 1, true);
     lcd.fillRect(2, r.y + r.h - 1, 316, 1, tft_ui::panel);
   }
   fill_band(tft_ui::message_bar());
