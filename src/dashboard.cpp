@@ -60,16 +60,18 @@ void text_box(Rect box, const char* text, uint16_t ink, uint16_t bg, int preferr
                  box.y + (box.h - height) / 2, font);
 }
 
+template <size_t Capacity = 32>
 struct Field {
-  char previous[48]{};
+  char previous[Capacity]{};
   uint16_t color = 0;
   void draw(Rect box, const char* text, uint16_t ink, int size, uint16_t bg = TFT_BLACK) {
-    if (ink == color && !strcmp(previous, text)) return;
-    if (strlen(previous) != strlen(text) ||
-        tft_ui::scale(box, strlen(text), size) == 1)
+    if (ink == color && !strncmp(previous, text, Capacity - 1)) return;
+    const auto length = strnlen(text, Capacity - 1);
+    if (strlen(previous) != length || tft_ui::scale(box, length, size) == 1)
       lcd.fillRect(box.x, box.y, box.w, box.h, bg);
     color = ink;
-    snprintf(previous, sizeof(previous), "%s", text);
+    memcpy(previous, text, length);
+    previous[length] = '\0';
     text_box(box, previous, ink, bg, size);
   }
 };
@@ -109,8 +111,9 @@ void layout() {
 }
 
 void render(const State& snapshot) {
-  static Field link[kSensorCount], bpm[kSensorCount], rr[kSensorCount];
-  static Field status, timer, output, message;
+  static Field<> link[kSensorCount], bpm[kSensorCount], rr[kSensorCount];
+  static Field<> status, timer, output;
+  static Field<sizeof(tft_ui::Notice::text)> message;
   const int64_t now = esp_timer_get_time();
   char buf[32];
   const unsigned sec = (now - start) / 1000000;
