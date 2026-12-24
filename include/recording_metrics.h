@@ -61,11 +61,18 @@ struct IoStats {
   }
 };
 
+// Last event-file failure in this session. Stage names are string literals.
+struct EventIoError {
+  const char* stage = "";
+  int error = 0;
+  size_t expected = 0, actual = 0;
+};
+
 // One writer owns both ends. BLE events use a separate FreeRTOS queue.
-// Seven legacy lines, five per sensor, three task/queue and four I/O lines.
+// Seven legacy lines, five per sensor, three task/queue, four I/O and one event error line.
 template <size_t Sensors>
 struct Report {
-  static constexpr size_t capacity = 7 + 5 * Sensors + 3 + 4;
+  static constexpr size_t capacity = 7 + 5 * Sensors + 3 + 4 + 1;
   static constexpr size_t line_size = 96;
   char lines[capacity][line_size]{};
   size_t next = 0, count = 0;
@@ -101,6 +108,13 @@ struct Report {
         (unsigned long)p.sd.count, (unsigned long)dropped);
     add("# gaps: slot=%u dequeued_ms=%lld sd_ms=%lld", unsigned(slot),
         (long long)(p.dequeued.gap.us / 1000), (long long)(p.sd.gap.us / 1000));
+  }
+
+  void events_io(const EventIoError& v) {
+    if (v.stage[0])
+      add("# events_io: stage=%s errno=%d expected=%llu actual=%llu",
+          v.stage, v.error, static_cast<unsigned long long>(v.expected),
+          static_cast<unsigned long long>(v.actual));
   }
 
   void io(const IoStats& v) {

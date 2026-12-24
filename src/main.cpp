@@ -108,6 +108,9 @@ void report_stats() {
   report->add("# diag: tft_stack_min_free=%d skipped=%lu rejected=%lu", tft_stack,
               (unsigned long)report->skipped, (unsigned long)report->rejected);
   report->io(storage::io_stats());
+#ifdef HR_DISPLAY
+  report->events_io(storage::events_io_error());
+#endif
 }
 
 // После setup() только эта задача пишет в Serial и на карту.

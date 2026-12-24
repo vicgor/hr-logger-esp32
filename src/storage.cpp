@@ -36,6 +36,28 @@ QueueHandle_t event_requests = nullptr, event_replies = nullptr;
 std::atomic<bool> events_ready{false};
 bool awaiting_reply = false;
 hrlog::EventWriter event_writer;
+hrlog::EventIoError event_error;
+
+void record_event_error(const char* stage, int error, size_t expected = 0, size_t actual = 0) {
+  event_error = {stage, error, expected, actual};
+  log_event("# events: stage=%s errno=%d", stage, error);
+}
+
+ssize_t write_event_data(const char* stage, const char* data, size_t len) {
+  const auto n = ::write(event_fd, data, len);
+  const int error = n < 0 ? errno : 0;
+  if (n < 0 || size_t(n) != len)
+    record_event_error(stage, error, len, n < 0 ? 0 : size_t(n));
+  return n;
+}
+
+bool sync_event_data(const char* stage) {
+  if (::fsync(event_fd) == 0) return true;
+  const int error = errno;
+  record_event_error(stage, error);
+  return false;
+}
+
 SPIClass sd_bus(HSPI);  // FSPI belongs to TFT_eSPI.
 #else
 SPIClass& sd_bus = SPI;
@@ -181,6 +203,8 @@ void begin() {
 }
 
 #ifdef HR_DISPLAY
+const hrlog::EventIoError& events_io_error() { return event_error; }
+
 void begin_events() {
   if (!has_sd()) return;
   event_requests = xQueueCreate(1, sizeof(hrlog::EventRequest));
@@ -189,18 +213,23 @@ void begin_events() {
     if (event_requests) vQueueDelete(event_requests);
     if (event_replies) vQueueDelete(event_replies);
     event_requests = event_replies = nullptr;
-    log_event("# events: queue unavailable");
+    record_event_error("queue", 0);  // FreeRTOS queues do not report errno.
     return;
   }
   char path[sizeof(kMount) + sizeof(event_name_sd)];
   snprintf(path, sizeof(path), "%s%s", kMount, event_name_sd);
+  errno = 0;
   event_fd = hrlog::create_session(path);
+  if (event_fd < 0) {
+    const int error = errno;
+    record_event_error("open", error);
+    return;
+  }
   constexpr size_t len = sizeof(hrlog::kEventHeader) - 1;
-  if (event_fd < 0 || ::write(event_fd, hrlog::kEventHeader, len) != ssize_t(len) ||
-      ::fsync(event_fd) != 0) {
-    if (event_fd >= 0) ::close(event_fd);
+  if (write_event_data("header_write", hrlog::kEventHeader, len) != ssize_t(len) ||
+      !sync_event_data("header_sync")) {
+    ::close(event_fd);
     event_fd = -1;
-    log_event("# events: initialization failed");
     return;
   }
   log_event("# events: %s", event_name_sd);
@@ -230,13 +259,12 @@ void service_events(int64_t start_us, int64_t utc_boot_ms) {
   hrlog::EventReply reply{request.attempt, hrlog::EventResult::Rejected};
   if (events_available()) {
     reply.result = event_writer.append(request, start_us, utc_boot_ms,
-        [](const char* row, size_t len) { return ::write(event_fd, row, len); },
-        [] { return ::fsync(event_fd) == 0; });
+        [](const char* row, size_t len) { return write_event_data("write", row, len); },
+        [] { return sync_event_data("sync"); });
     if (reply.result == hrlog::EventResult::Uncertain) {
       events_ready.store(false);
       ::close(event_fd);
       event_fd = -1;
-      log_event("# events: write or sync uncertain, disabled");
     }
   }
   xQueueOverwrite(event_replies, &reply);
