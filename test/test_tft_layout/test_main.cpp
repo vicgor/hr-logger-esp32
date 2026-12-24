@@ -90,15 +90,40 @@ void button_frames() {
   }
 }
 
+void field_bounds() {
+  for (int n = 3; n <= 5; n += 2) {
+    Rect fields[34] = {status_box(), timer_box(), output_box(), message_box()};
+    int used = 4;
+    for (int i = -1; i < n; ++i) {
+      const auto c = i < 0 ? columns(headings(), true) : columns(row(i, n));
+      fields[used++] = c.name;
+      fields[used++] = c.ble;
+      fields[used++] = c.bpm;
+      fields[used++] = c.rr;
+    }
+    for (int i = 0; i < 6; ++i) fields[used++] = button(i);
+    for (int i = 0; i < used; ++i) {
+      const auto a = fields[i];
+      TEST_ASSERT_TRUE(a.x >= 0 && a.y >= 0 && a.w > 0 && a.h > 0 &&
+                       a.x + a.w <= 320 && a.y + a.h <= 240);
+      for (int j = 0; j < i; ++j) {
+        const auto b = fields[j];
+        TEST_ASSERT_TRUE(a.x + a.w <= b.x || b.x + b.w <= a.x ||
+                         a.y + a.h <= b.y || b.y + b.h <= a.y);
+      }
+    }
+  }
+}
+
 void number_fit() {
   for (int n = 3; n <= 5; n += 2) {
-    const int height = row(0, n).h - 1;
+    const auto cells = columns(row(0, n));
     const int expected = n == 3 ? 3 : 2;
-    TEST_ASSERT_EQUAL_INT(expected, scale({162, 40, 64, height}, 3, 3));
-    TEST_ASSERT_EQUAL_INT(expected, scale({226, 40, 94, height}, 4, 3));
-    TEST_ASSERT_EQUAL_INT(2, scale({162, 40, 64, height}, 5, 3));
+    TEST_ASSERT_EQUAL_INT(expected, scale(cells.bpm, 3, 3));
+    TEST_ASSERT_EQUAL_INT(expected, scale(cells.rr, 4, 3));
+    TEST_ASSERT_EQUAL_INT(2, scale(cells.bpm, 5, 3));
   }
-  TEST_ASSERT_EQUAL_INT(1, scale({196, 0, 124, 26}, 11, 2));
+  TEST_ASSERT_EQUAL_INT(1, scale(output_box(), 11, 2));
 }
 
 void labels_and_colors() {
@@ -116,6 +141,7 @@ int main() {
   RUN_TEST(maximum_loss);
   RUN_TEST(row_bounds);
   RUN_TEST(button_frames);
+  RUN_TEST(field_bounds);
   RUN_TEST(number_fit);
   RUN_TEST(labels_and_colors);
   return UNITY_END();

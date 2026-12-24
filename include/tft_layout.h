@@ -13,6 +13,22 @@ constexpr Rect row(int i, int count) {
   return {0, y, 320, 40 + (i + 1) * 100 / count - y};
 }
 
+constexpr Rect status_box() { return {15, 0, 69, 26}; }
+constexpr Rect timer_box() { return {84, 0, 112, 26}; }
+constexpr Rect output_box() { return {196, 0, 124, 26}; }
+constexpr Rect headings() { return {0, 26, 320, 14}; }
+constexpr Rect message_bar() { return {0, 140, 320, 20}; }
+constexpr Rect message_box() { return {4, 140, 312, 20}; }
+
+struct Columns {
+  Rect name, ble, bpm, rr;
+};
+constexpr Columns columns(Rect band, bool heading = false) {
+  const int y = band.y, h = band.h - (heading ? 0 : 1);
+  return {{heading ? 6 : 5, y, 100, h}, {106, y, 56, h},
+          {162, y, 64, h}, {226, y, 94, h}};
+}
+
 constexpr Rect button(int i) {
   const int col = i % 3;
   const int x = col == 0 ? 0 : col == 1 ? 106 : 213;
