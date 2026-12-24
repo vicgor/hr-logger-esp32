@@ -125,7 +125,7 @@ void render(const State& snapshot) {
   if (status.color != ink) lcd.fillCircle(7, 12, 4, ink);
   status.draw(tft_ui::status_box(), recorder.title(), ink, 2);
   snprintf(buf, sizeof(buf), "%02u:%02u:%02u", sec / 3600, sec / 60 % 60, sec % 60);
-  timer.draw(tft_ui::timer_box(), buf, TFT_WHITE, 2);
+  timer.draw(tft_ui::timer_box(), buf, error ? tft_ui::muted : TFT_WHITE, 2);
   output.draw(tft_ui::output_box(), recorder.output(), TFT_WHITE, 2);
   for (size_t i = 0; i < kSensorCount; ++i) {
     const Row& r = snapshot.rows[i];
