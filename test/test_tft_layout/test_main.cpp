@@ -99,7 +99,7 @@ void field_bounds() {
       fields[used++] = c.name;
       fields[used++] = c.ble;
       fields[used++] = c.bpm;
-      fields[used++] = c.kRr;
+      fields[used++] = c.rr;
     }
     for (int i = 0; i < 6; ++i) fields[used++] = button(i);
     for (int i = 0; i < used; ++i) {
