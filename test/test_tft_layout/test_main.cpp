@@ -31,20 +31,20 @@ void message_matrix() {
       if (!available || sd != SdState::Active) {
         expected = sd == SdState::Active ? "MARKERS OFF" :
                    sd == SdState::Unavailable ? "NO SD - MARKERS OFF" : "USB ONLY - MARKERS OFF";
-        color = warn;
+        color = kWarn;
       }
       if (bits & 7) {
         std::snprintf(counts, sizeof(counts), "LOSS q:%u t:%u p:%u", bits & 1, bits & 2, bits & 4);
         expected = counts;
-        color = warn;
+        color = kWarn;
       }
       if (usb != UsbState::Active && sd != SdState::Active) {
         expected = "NOT RECORDING";
-        color = error;
+        color = kError;
       }
       if (i != 1) {
         expected = titles[i];
-        color = i == 0 ? muted : error;
+        color = i == 0 ? kMuted : kError;
       }
       TEST_ASSERT_EQUAL_STRING(expected, line.text);
       TEST_ASSERT_EQUAL_HEX16(color, line.color);
@@ -99,7 +99,7 @@ void field_bounds() {
       fields[used++] = c.name;
       fields[used++] = c.ble;
       fields[used++] = c.bpm;
-      fields[used++] = c.rr;
+      fields[used++] = c.kRr;
     }
     for (int i = 0; i < 6; ++i) fields[used++] = button(i);
     for (int i = 0; i < used; ++i) {
@@ -139,7 +139,7 @@ void labels_and_colors() {
   TEST_ASSERT_EQUAL_STRING("Apple Watch", sensor_name("apple_watch"));
   TEST_ASSERT_EQUAL_STRING("custom_label_15", sensor_name("custom_label_15"));
   TEST_ASSERT_EQUAL_HEX16(0xffff, rgb565(0xffffff));
-  TEST_ASSERT_EQUAL_HEX16(0x1109, panel);
+  TEST_ASSERT_EQUAL_HEX16(0x1109, kPanel);
 }
 }  // namespace
 

@@ -39,11 +39,11 @@ constexpr uint16_t rgb565(unsigned rgb) {
   return uint16_t(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 31));
 }
 
-constexpr uint16_t panel = rgb565(0x10234B), muted = rgb565(0x97A4B3);
-constexpr uint16_t live = rgb565(0x42E995), rr = rgb565(0x00E5F5);
-constexpr uint16_t warn = rgb565(0xFFAC32), error = rgb565(0xEA202A);
+constexpr uint16_t kPanel = rgb565(0x10234B), kMuted = rgb565(0x97A4B3);
+constexpr uint16_t kLive = rgb565(0x42E995), kRr = rgb565(0x00E5F5);
+constexpr uint16_t kWarn = rgb565(0xFFAC32), kError = rgb565(0xEA202A);
 constexpr const char* buttons[] = {"REST", "MOVE", "WALK", "ADJUST", "ARTIFACT", "INFO"};
-constexpr uint16_t accents[] = {live, rr, rgb565(0xFFEA35), warn, rgb565(0xFF727A), rgb565(0xD6DEE8)};
+constexpr uint16_t accents[] = {kLive, kRr, rgb565(0xFFEA35), kWarn, rgb565(0xFF727A), rgb565(0xD6DEE8)};
 
 inline const char* sensor_name(const char* label) {
   struct Name { const char* id; const char* title; };

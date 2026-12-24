@@ -75,7 +75,7 @@ struct Field {
 };
 
 void fill_band(Rect band) {
-  lcd.fillRect(band.x, band.y, band.w, band.h, tft_ui::panel);
+  lcd.fillRect(band.x, band.y, band.w, band.h, tft_ui::kPanel);
 }
 
 void layout() {
@@ -84,17 +84,17 @@ void layout() {
   lcd.fillScreen(TFT_BLACK);
   fill_band(tft_ui::headings());
   const auto titles = tft_ui::columns(tft_ui::headings(), true);
-  text_box(titles.name, "SENSOR", TFT_WHITE, tft_ui::panel, 1, true);
-  text_box(titles.ble, "BLE", TFT_WHITE, tft_ui::panel, 1);
-  text_box(titles.bpm, "BPM", TFT_WHITE, tft_ui::panel, 1);
-  text_box(titles.rr, "RR ms", TFT_WHITE, tft_ui::panel, 1);
+  text_box(titles.name, "SENSOR", TFT_WHITE, tft_ui::kPanel, 1, true);
+  text_box(titles.ble, "BLE", TFT_WHITE, tft_ui::kPanel, 1);
+  text_box(titles.bpm, "BPM", TFT_WHITE, tft_ui::kPanel, 1);
+  text_box(titles.rr, "RR ms", TFT_WHITE, tft_ui::kPanel, 1);
   for (size_t i = 0; i < kSensorCount; ++i) {
     const auto r = tft_ui::row(i, kSensorCount);
     const auto field = tft_ui::columns(r).name;
     char name[17];
     tft_ui::clipped_name(name, field, kSensors[i].label);
     text_box(field, name, TFT_WHITE, TFT_BLACK, 1, true);
-    lcd.fillRect(2, r.y + r.h - 1, 316, 1, tft_ui::panel);
+    lcd.fillRect(2, r.y + r.h - 1, 316, 1, tft_ui::kPanel);
   }
   fill_band(tft_ui::message_bar());
   // Stage F: all six controls are visual only. No selection until a saved event.
@@ -120,12 +120,12 @@ void render(const State& snapshot) {
   const bool ready = recorder.startup == hrlog::Startup::Ready;
   const bool error = !ready || recorder.no_output();
   const bool warn = !strcmp(recorder.title(), "WARN");
-  const auto ink = recorder.startup == hrlog::Startup::Init ? tft_ui::muted :
-                   error ? tft_ui::error : warn ? tft_ui::warn : tft_ui::live;
+  const auto ink = recorder.startup == hrlog::Startup::Init ? tft_ui::kMuted :
+                   error ? tft_ui::kError : warn ? tft_ui::kWarn : tft_ui::kLive;
   if (status.color != ink) lcd.fillCircle(7, 12, 4, ink);
   status.draw(tft_ui::status_box(), recorder.title(), ink, 2);
   snprintf(buf, sizeof(buf), "%02u:%02u:%02u", sec / 3600, sec / 60 % 60, sec % 60);
-  timer.draw(tft_ui::timer_box(), buf, error ? tft_ui::muted : TFT_WHITE, 2);
+  timer.draw(tft_ui::timer_box(), buf, error ? tft_ui::kMuted : TFT_WHITE, 2);
   output.draw(tft_ui::output_box(), recorder.output(), TFT_WHITE, 2);
   for (size_t i = 0; i < kSensorCount; ++i) {
     const Row& r = snapshot.rows[i];
@@ -134,11 +134,11 @@ void render(const State& snapshot) {
     const bool valid = r.fresh(now) && r.hr;
     const bool show_rr = r.show_rr(now);
     link[i].draw(cells.ble, r.label(now),
-                 !r.online ? tft_ui::muted : valid ? tft_ui::live : tft_ui::warn, 1);
+                 !r.online ? tft_ui::kMuted : valid ? tft_ui::kLive : tft_ui::kWarn, 1);
     snprintf(buf, sizeof(buf), "%u", r.hr);
-    bpm[i].draw(cells.bpm, valid ? buf : "--", valid ? TFT_WHITE : tft_ui::muted, 3);
+    bpm[i].draw(cells.bpm, valid ? buf : "--", valid ? TFT_WHITE : tft_ui::kMuted, 3);
     snprintf(buf, sizeof(buf), "%u", r.rr);
-    rr[i].draw(cells.rr, show_rr ? buf : "--", show_rr ? tft_ui::rr : tft_ui::muted, 3);
+    rr[i].draw(cells.rr, show_rr ? buf : "--", show_rr ? tft_ui::kRr : tft_ui::kMuted, 3);
   }
 
 #ifdef HR_EVENT_PROBE
@@ -152,7 +152,7 @@ void render(const State& snapshot) {
   }
   snprintf(buf, sizeof(buf), "EV %u/100 %s", probe.saved(), probe.status());
   message.draw(tft_ui::message_box(), buf, probe.done() && probe.saved() != probe.count ?
-               tft_ui::error : tft_ui::live, 2, tft_ui::panel);
+               tft_ui::kError : tft_ui::kLive, 2, tft_ui::kPanel);
   if ((!finished && probe.done()) || (before != probe.saved() && probe.saved() % 10 == 0) ||
       ms - last_report >= 5000) {
     storage::log_event("# event_probe: %s", buf);
@@ -160,7 +160,7 @@ void render(const State& snapshot) {
   }
 #else
   const auto line = tft_ui::notice(recorder, metrics.events_available, metrics.loss);
-  message.draw(tft_ui::message_box(), line.text, line.color, 2, tft_ui::panel);
+  message.draw(tft_ui::message_box(), line.text, line.color, 2, tft_ui::kPanel);
 #endif
 }
 
