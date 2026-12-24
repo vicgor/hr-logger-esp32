@@ -108,10 +108,16 @@ void report_stats() {
   report->add("# diag: tft_stack_min_free=%d skipped=%lu rejected=%lu", tft_stack,
               (unsigned long)report->skipped, (unsigned long)report->rejected);
   report->io(storage::io_stats());
+#ifdef HR_DISPLAY
+  report->events_io(storage::events_io_error());
+#endif
 }
 
 // После setup() только эта задача пишет в Serial и на карту.
 void writer_task(void*) {
+#ifdef HR_DISPLAY
+  storage::begin_events();
+#endif
   for (;;) {
     Sample s;
     depth.observe(uxQueueMessagesWaiting(g_samples));
@@ -128,6 +134,7 @@ void writer_task(void*) {
     report_stats();
     storage::poll();
 #ifdef HR_DISPLAY
+    storage::service_events(g_session_start_us, g_utc_at_boot_ms);
     dashboard::status(g_parse_errors, storage::stats());
 #endif
   }

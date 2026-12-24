@@ -1,5 +1,6 @@
 #include <unity.h>
 #include <cerrno>
+#include <climits>
 #include <cstring>
 #include "recording.h"
 #include <recording_metrics.h>
@@ -87,6 +88,41 @@ void short_write_diagnostics() {
   TEST_ASSERT_EQUAL_STRING("# io_short: expected=9 actual=4", report.pop());
 }
 
+void events_io_without_error() {
+  hrlog::Report<1> report;
+  report.events_io({});
+  TEST_ASSERT_NULL(report.pop());
+  TEST_ASSERT_TRUE(report.count == 0 && report.rejected == 0);
+}
+
+void events_io_repeated() {
+  hrlog::Report<1> report;
+  const hrlog::EventIoError error{"sync", 5};
+  for (int i = 0; i < 2; ++i) {
+    TEST_ASSERT_TRUE(report.begin());
+    report.events_io(error);
+    TEST_ASSERT_EQUAL_STRING("# events_io: stage=sync errno=5 expected=0 actual=0", report.pop());
+    TEST_ASSERT_NULL(report.pop());
+  }
+  TEST_ASSERT_TRUE(report.begin());
+  report.events_io({"write", 0, 32, 7});
+  TEST_ASSERT_EQUAL_STRING("# events_io: stage=write errno=0 expected=32 actual=7", report.pop());
+}
+
+void events_io_line_limit() {
+  hrlog::Report<5> report;
+  const int limits[] = {INT_MIN, INT_MAX};
+  for (int error : limits) {
+    char expected[128];
+    const int n = std::snprintf(expected, sizeof(expected),
+        "# events_io: stage=header_write errno=%d expected=999 actual=998", error);
+    TEST_ASSERT_TRUE(n > 0 && size_t(n) < report.line_size);
+    report.events_io({"header_write", error, 999, 998});
+    TEST_ASSERT_EQUAL_UINT32(0, report.rejected);
+    TEST_ASSERT_EQUAL_STRING(expected, report.pop());
+  }
+}
+
 void full_report_and_backpressure() {
   hrlog::Report<5> report;
   TEST_ASSERT_TRUE(report.begin());
@@ -102,6 +138,7 @@ void full_report_and_backpressure() {
   io.close_errno = EIO;
   io.expected = 256;
   report.io(io);
+  report.events_io({"header_write", INT_MIN, 999, 998});
   TEST_ASSERT_TRUE(report.count == report.capacity && report.rejected == 0);
   report.add("overflow");
   TEST_ASSERT_EQUAL_UINT32(1, report.rejected);
@@ -124,6 +161,9 @@ int main() {
   RUN_TEST(independent_pipelines);
   RUN_TEST(write_and_sync_failures);
   RUN_TEST(short_write_diagnostics);
+  RUN_TEST(events_io_without_error);
+  RUN_TEST(events_io_repeated);
+  RUN_TEST(events_io_line_limit);
   RUN_TEST(full_report_and_backpressure);
   return UNITY_END();
 }
