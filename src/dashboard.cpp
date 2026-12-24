@@ -153,7 +153,13 @@ void render(const State& snapshot) {
     last_report = ms;
   }
 #else
-  const bool stopped = ready && recorder.no_output();
+  if (!ready) {
+    const bool init = recorder.startup == hrlog::Startup::Init;
+    message.draw({4, 140, 312, 20}, init ? "STARTING" : recorder.title(),
+                 init ? tft_ui::muted : tft_ui::error, 2, tft_ui::panel);
+    return;
+  }
+  const bool stopped = recorder.no_output();
   if (!stopped && ready && (metrics.dropped || metrics.truncated || metrics.errors)) {
     char loss[48];
     snprintf(loss, sizeof(loss), "LOSS q:%lu t:%lu p:%lu",
