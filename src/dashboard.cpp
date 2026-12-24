@@ -134,7 +134,7 @@ void render(const State& snapshot) {
     const bool valid = r.fresh(now) && r.hr;
     const bool show_rr = r.show_rr(now);
     link[i].draw(cells.ble, r.label(now),
-                 !r.online ? tft_ui::muted : valid ? tft_ui::live : tft_ui::warn, 2);
+                 !r.online ? tft_ui::muted : valid ? tft_ui::live : tft_ui::warn, 1);
     snprintf(buf, sizeof(buf), "%u", r.hr);
     bpm[i].draw(cells.bpm, valid ? buf : "--", valid ? TFT_WHITE : tft_ui::muted, 3);
     snprintf(buf, sizeof(buf), "%u", r.rr);
