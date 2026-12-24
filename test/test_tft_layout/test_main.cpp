@@ -134,6 +134,14 @@ void long_name() {
   TEST_ASSERT_TRUE(6 * std::strlen(name) <= unsigned(box.w));
 }
 
+void button_shades() {
+  for (unsigned ink = 0; ink <= 0xffff; ++ink) {
+    const unsigned r = ink >> 11, g = (ink >> 5) & 63, b = ink & 31;
+    TEST_ASSERT_EQUAL_HEX16(((r / 8) << 11) | ((g / 8) << 5) | (b / 8), button_tint(ink));
+    TEST_ASSERT_EQUAL_HEX16(((r / 2) << 11) | ((g / 2) << 5) | (b / 2), button_border(ink));
+  }
+}
+
 void labels_and_colors() {
   TEST_ASSERT_EQUAL_STRING("Polar H10", sensor_name("h10"));
   TEST_ASSERT_EQUAL_STRING("Apple Watch", sensor_name("apple_watch"));
@@ -152,6 +160,7 @@ int main() {
   RUN_TEST(field_bounds);
   RUN_TEST(number_fit);
   RUN_TEST(long_name);
+  RUN_TEST(button_shades);
   RUN_TEST(labels_and_colors);
   return UNITY_END();
 }

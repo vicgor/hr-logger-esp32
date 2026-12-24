@@ -39,6 +39,9 @@ constexpr uint16_t rgb565(unsigned rgb) {
   return uint16_t(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 31));
 }
 
+constexpr uint16_t button_tint(uint16_t ink) { return (ink & 0xc718) >> 3; }
+constexpr uint16_t button_border(uint16_t ink) { return (ink & 0xf7de) >> 1; }
+
 constexpr uint16_t kPanel = rgb565(0x10234B), kMuted = rgb565(0x97A4B3);
 constexpr uint16_t kLive = rgb565(0x42E995), kRr = rgb565(0x00E5F5);
 constexpr uint16_t kWarn = rgb565(0xFFAC32), kError = rgb565(0xEA202A);

@@ -101,9 +101,9 @@ void layout() {
   for (int i = 0; i < 6; ++i) {
     const auto b = tft_ui::button(i);
     const auto ink = tft_ui::accents[i];
-    const uint16_t tint = (ink & 0xc718) >> 3;
+    const uint16_t tint = tft_ui::button_tint(ink);
     lcd.fillRect(b.x, b.y, b.w, b.h, tint);
-    lcd.drawRect(b.x, b.y, b.w, b.h, (ink & 0xf7de) >> 1);
+    lcd.drawRect(b.x, b.y, b.w, b.h, tft_ui::button_border(ink));
     text_box(b, tft_ui::buttons[i], ink, tint, 2);
   }
 }
