@@ -1,12 +1,64 @@
 #include <unity.h>
 #include "tft_layout.h"
 #include "touch_input.h"
+#include "tft_notice.h"
 
 void setUp() {}
 void tearDown() {}
 
 namespace {
 using namespace tft_ui;
+
+void message_matrix() {
+  using namespace hrlog;
+  const Startup phases[] = {Startup::Init, Startup::Ready, Startup::QueueError,
+                            Startup::WriterError, Startup::BleError};
+  const char* titles[] = {"STARTING", "", "ERR QUEUE", "ERR WRITER", "ERR BLE"};
+  const SdState cards[] = {SdState::Active, SdState::Unavailable,
+                           SdState::OpenFailed, SdState::WriteFailed};
+  const UsbState ports[] = {UsbState::Active, UsbState::Offline, UsbState::ShortWrite};
+  for (int i = 0; i < 5; ++i) {
+    for (auto sd : cards) for (auto usb : ports) for (unsigned bits = 0; bits < 16; ++bits) {
+      Recorder r;
+      r.startup = phases[i];
+      r.sd = sd;
+      r.usb = usb;
+      const bool available = bits & 8;
+      const auto line = notice(r, available, {bits & 1, bits & 2, bits & 4});
+      const char* expected = "Events: 00";
+      uint16_t color = 0xffff;
+      char counts[48];
+      if (!available || sd != SdState::Active) {
+        expected = sd == SdState::Active ? "MARKERS OFF" :
+                   sd == SdState::Unavailable ? "NO SD - MARKERS OFF" : "USB ONLY - MARKERS OFF";
+        color = warn;
+      }
+      if (bits & 7) {
+        std::snprintf(counts, sizeof(counts), "LOSS q:%u t:%u p:%u", bits & 1, bits & 2, bits & 4);
+        expected = counts;
+        color = warn;
+      }
+      if (usb != UsbState::Active && sd != SdState::Active) {
+        expected = "NOT RECORDING";
+        color = error;
+      }
+      if (i != 1) {
+        expected = titles[i];
+        color = i == 0 ? muted : error;
+      }
+      TEST_ASSERT_EQUAL_STRING(expected, line.text);
+      TEST_ASSERT_EQUAL_HEX16(color, line.color);
+    }
+  }
+}
+
+void maximum_loss() {
+  hrlog::Recorder r;
+  r.startup = hrlog::Startup::Ready;
+  r.sd = hrlog::SdState::Active;
+  const auto line = notice(r, true, {UINT32_MAX, UINT32_MAX, UINT32_MAX});
+  TEST_ASSERT_EQUAL_STRING("LOSS q:4294967295 t:4294967295 p:4294967295", line.text);
+}
 
 void row_bounds() {
   const int heights[] = {33, 33, 34};
@@ -60,6 +112,8 @@ void labels_and_colors() {
 
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(message_matrix);
+  RUN_TEST(maximum_loss);
   RUN_TEST(row_bounds);
   RUN_TEST(button_frames);
   RUN_TEST(number_fit);

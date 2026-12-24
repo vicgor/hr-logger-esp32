@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include "tft_driver.h"
 #include "tft_layout.h"
+#include "tft_notice.h"
 #include <esp_timer.h>
 #include <cstring>
 #include <atomic>
@@ -25,7 +26,7 @@ static_assert(kSensorCount <= 5, "Dashboard supports five sensors");
 using hrlog::Row;
 struct Metrics {
   hrlog::Recorder recorder;
-  uint32_t dropped, truncated, errors;
+  tft_ui::Loss loss;
 };
 
 // One status producer (setup, then hr_writer), one display consumer.
@@ -153,30 +154,8 @@ void render(const State& snapshot) {
     last_report = ms;
   }
 #else
-  if (!ready) {
-    const bool init = recorder.startup == hrlog::Startup::Init;
-    message.draw({4, 140, 312, 20}, init ? "STARTING" : recorder.title(),
-                 init ? tft_ui::muted : tft_ui::error, 2, tft_ui::panel);
-    return;
-  }
-  const bool stopped = recorder.no_output();
-  if (!stopped && ready && (metrics.dropped || metrics.truncated || metrics.errors)) {
-    char loss[48];
-    snprintf(loss, sizeof(loss), "LOSS q:%lu t:%lu p:%lu",
-             (unsigned long)metrics.dropped, (unsigned long)metrics.truncated,
-             (unsigned long)metrics.errors);
-    message.draw({4, 140, 312, 20}, loss, tft_ui::warn, 2, tft_ui::panel);
-    return;
-  }
-  const bool no_card = recorder.sd == hrlog::SdState::Unavailable;
-  const bool markers_off = ready && !storage::events_available();
-  const char* notice = stopped ? "NOT RECORDING" :
-                       !markers_off ? "Events: 00" :
-                       no_card ? "NO SD - MARKERS OFF" :
-                       recorder.sd != hrlog::SdState::Active ? "USB ONLY - MARKERS OFF" :
-                       "MARKERS OFF";
-  message.draw({4, 140, 312, 20}, notice, stopped ? tft_ui::error :
-               markers_off ? tft_ui::warn : TFT_WHITE, 2, tft_ui::panel);
+  const auto line = tft_ui::notice(recorder, storage::events_available(), metrics.loss);
+  message.draw({4, 140, 312, 20}, line.text, line.color, 2, tft_ui::panel);
 #endif
 }
 
@@ -255,9 +234,7 @@ void startup(hrlog::Startup phase) {
 void status(const hrlog::RecordingStats& stats, uint32_t parse_errors) {
   const auto ble = ble_central::stats();
   staging->recorder.update(stats);
-  staging->dropped = ble.queue_dropped;
-  staging->truncated = ble.truncated;
-  staging->errors = parse_errors;
+  staging->loss = {ble.queue_dropped, ble.truncated, parse_errors};
   portENTER_CRITICAL(&mux);
   std::swap(staging, published);
   updated = true;
