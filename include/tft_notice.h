@@ -12,19 +12,19 @@ struct Loss {
 struct Notice {
   char text[48];
   uint16_t color;
+
+  Notice(const char* value, uint16_t ink) : color(ink) {
+    std::snprintf(text, sizeof(text), "%s", value);
+  }
 };
 
 inline Notice notice(const hrlog::Recorder& recorder, bool available, Loss loss) {
   using hrlog::Startup;
   if (recorder.startup == Startup::Init) return {"STARTING", kMuted};
-  if (recorder.startup != Startup::Ready) {
-    Notice failure{{}, kError};
-    std::snprintf(failure.text, sizeof(failure.text), "%s", recorder.title());
-    return failure;
-  }
+  if (recorder.startup != Startup::Ready) return {recorder.title(), kError};
   if (recorder.no_output()) return {"NOT RECORDING", kError};
   if (loss.dropped || loss.truncated || loss.errors) {
-    Notice result{{}, kWarn};
+    Notice result{"", kWarn};
     std::snprintf(result.text, sizeof(result.text), "LOSS q:%lu t:%lu p:%lu",
                   static_cast<unsigned long>(loss.dropped),
                   static_cast<unsigned long>(loss.truncated),
