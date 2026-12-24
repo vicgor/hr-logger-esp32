@@ -6,6 +6,7 @@
 #include <esp_timer.h>
 #include <cstring>
 #include <atomic>
+#include <utility>
 #ifdef HR_TOUCH_PROBE
 #include "touch_gpio.h"
 #include "touch_probe.h"
@@ -22,9 +23,23 @@ namespace dashboard {
 namespace {
 static_assert(kSensorCount <= 5, "Dashboard supports five sensors");
 using hrlog::Row;
+struct Metrics {
+  hrlog::Recorder recorder;
+  uint32_t dropped, truncated, errors;
+};
+
+// One status producer (setup, then hr_writer), one display consumer.
+// Rotate buffers so neither formatting nor copying metrics holds the row mux.
+Metrics buffers[3]{};
+Metrics* staging = &buffers[0];
+Metrics* published = &buffers[1];
+Metrics* displayed = &buffers[2];
+bool updated = false;
+
 struct State {
   Row rows[kSensorCount];
-  hrlog::Recorder recorder;
+  hrlog::Startup phase{};
+  Metrics* metrics = nullptr;
 };
 State state{};
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -47,7 +62,7 @@ void text_box(Rect box, const char* text, uint16_t ink, uint16_t bg, int preferr
 }
 
 struct Field {
-  char previous[24]{};
+  char previous[48]{};
   uint16_t color = 0;
   void draw(Rect box, const char* text, uint16_t ink, int size, uint16_t bg = TFT_BLACK) {
     if (ink == color && !strcmp(previous, text)) return;
@@ -93,7 +108,9 @@ void render(const State& snapshot) {
   const int64_t now = esp_timer_get_time();
   char buf[32];
   const unsigned sec = (now - start) / 1000000;
-  const auto& recorder = snapshot.recorder;
+  const auto& metrics = *snapshot.metrics;
+  auto recorder = metrics.recorder;
+  recorder.startup = snapshot.phase;
   const bool ready = recorder.startup == hrlog::Startup::Ready;
   const bool error = !ready || recorder.no_output();
   const bool warn = !strcmp(recorder.title(), "WARN");
@@ -137,6 +154,14 @@ void render(const State& snapshot) {
   }
 #else
   const bool stopped = ready && recorder.no_output();
+  if (!stopped && ready && (metrics.dropped || metrics.truncated || metrics.errors)) {
+    char loss[48];
+    snprintf(loss, sizeof(loss), "LOSS q:%lu t:%lu p:%lu",
+             (unsigned long)metrics.dropped, (unsigned long)metrics.truncated,
+             (unsigned long)metrics.errors);
+    message.draw({4, 140, 312, 20}, loss, tft_ui::warn, 2, tft_ui::panel);
+    return;
+  }
   const bool no_card = recorder.sd == hrlog::SdState::Unavailable;
   const bool markers_off = ready && !storage::events_available();
   const char* notice = stopped ? "NOT RECORDING" :
@@ -176,8 +201,13 @@ void display_task(void*) {
     last_frame = now;
 #endif
     portENTER_CRITICAL(&mux);
-    const State snapshot = state;
+    if (updated) {
+      std::swap(published, displayed);
+      updated = false;
+    }
+    State snapshot = state;
     portEXIT_CRITICAL(&mux);
+    snapshot.metrics = displayed;
     render(snapshot);
     stack_free.store(uxTaskGetStackHighWaterMark(nullptr), std::memory_order_relaxed);
 #ifndef HR_TOUCH_PROBE
@@ -212,13 +242,19 @@ void measurement(size_t slot, int64_t time_us, const hrlog::HrmPacket& packet) {
 
 void startup(hrlog::Startup phase) {
   portENTER_CRITICAL(&mux);
-  state.recorder.startup = phase;
+  state.phase = phase;
   portEXIT_CRITICAL(&mux);
 }
 
-void status(const hrlog::RecordingStats& stats) {
+void status(const hrlog::RecordingStats& stats, uint32_t parse_errors) {
+  const auto ble = ble_central::stats();
+  staging->recorder.update(stats);
+  staging->dropped = ble.queue_dropped;
+  staging->truncated = ble.truncated;
+  staging->errors = parse_errors;
   portENTER_CRITICAL(&mux);
-  state.recorder.update(stats);
+  std::swap(staging, published);
+  updated = true;
   portEXIT_CRITICAL(&mux);
 }
 }  // namespace dashboard

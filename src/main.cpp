@@ -135,7 +135,7 @@ void writer_task(void*) {
     storage::poll();
 #ifdef HR_DISPLAY
     storage::service_events(g_session_start_us, g_utc_at_boot_ms);
-    dashboard::status(storage::stats());
+    dashboard::status(storage::stats(), g_parse_errors);
 #endif
   }
 }
@@ -166,7 +166,7 @@ void setup() {
   g_samples = xQueueCreate(kDepth, sizeof(Sample));
   g_session_start_us = esp_timer_get_time();
 #ifdef HR_DISPLAY
-  dashboard::status(storage::stats());
+  dashboard::status(storage::stats(), g_parse_errors);
   dashboard::begin(g_session_start_us);
 #endif
   if (g_samples == nullptr) {
