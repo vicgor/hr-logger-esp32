@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include "tft_driver.h"
+#include "tft_layout.h"
 #include <esp_timer.h>
 #include <cstring>
 #include <atomic>
@@ -20,13 +21,9 @@
 namespace dashboard {
 namespace {
 static_assert(kSensorCount <= 5, "Dashboard supports five sensors");
-constexpr int kRowHeight = 135 / kSensorCount;
-constexpr int row_y(int index) { return 50 + index * kRowHeight + (kRowHeight - 16) / 2; }
-constexpr uint16_t kMuted = 0x9D36, kPanel = 0x10E4, kAccent = 0x47BA;
 using hrlog::Row;
 struct State {
   Row rows[kSensorCount];
-  uint32_t errors;
   hrlog::Recorder recorder;
 };
 State state{};
@@ -34,19 +31,32 @@ portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 int64_t start;
 TFT_eSPI lcd;
 
-// Fixed-width font. Only repaint a field when its text or color changes.
+// All dynamic fields have fixed bounds. Only clear when the text footprint changes.
+using tft_ui::Rect;
+void text_box(Rect box, const char* text, uint16_t ink, uint16_t bg, int preferred,
+              bool left = false) {
+  const int length = strlen(text);
+  const int size = tft_ui::scale(box, length, preferred);
+  lcd.setTextSize(size);
+  const int font = size == 1 && box.h >= 16 && lcd.textWidth(text, 2) <= box.w ? 2 : 1;
+  const int width = font == 2 ? lcd.textWidth(text, 2) : length * 6 * size;
+  const int height = font == 2 ? 16 : 8 * size;
+  lcd.setTextColor(ink, bg);
+  lcd.drawString(text, box.x + (left ? 0 : (box.w - width) / 2),
+                 box.y + (box.h - height) / 2, font);
+}
+
 struct Field {
   char previous[24]{};
   uint16_t color = 0;
-  void draw(int x, int y, int width, int size, uint16_t ink, const char* text) {
-    if (ink == color && strcmp(previous, text) == 0) return;
+  void draw(Rect box, const char* text, uint16_t ink, int size, uint16_t bg = TFT_BLACK) {
+    if (ink == color && !strcmp(previous, text)) return;
+    if (strlen(previous) != strlen(text) ||
+        tft_ui::scale(box, strlen(text), size) == 1)
+      lcd.fillRect(box.x, box.y, box.w, box.h, bg);
     color = ink;
     snprintf(previous, sizeof(previous), "%s", text);
-    lcd.setTextSize(size);
-    lcd.setTextColor(ink, TFT_BLACK);
-    lcd.drawString(previous, x, y, 1);
-    const int used = 6 * size * strlen(previous);
-    if (used < width) lcd.fillRect(x + used, y, width - used, 8 * size, TFT_BLACK);
+    text_box(box, previous, ink, bg, size);
   }
 };
 
@@ -54,64 +64,62 @@ void layout() {
   lcd.init();
   lcd.setRotation(1);
   lcd.fillScreen(TFT_BLACK);
-  lcd.fillRect(0, 29, 320, 21, kPanel);
-  lcd.setTextColor(kMuted, kPanel);
-  lcd.drawString("SENSOR", 8, 36, 1);
-  lcd.drawString("BLE", 103, 36, 1);
-  lcd.drawString("BPM", 163, 36, 1);
-  lcd.drawString("RR ms", 237, 36, 1);
+  lcd.fillRect(0, 26, 320, 14, tft_ui::panel);
+  text_box({6, 26, 100, 14}, "SENSOR", TFT_WHITE, tft_ui::panel, 1, true);
+  text_box({106, 26, 56, 14}, "BLE", TFT_WHITE, tft_ui::panel, 1);
+  text_box({162, 26, 64, 14}, "BPM", TFT_WHITE, tft_ui::panel, 1);
+  text_box({226, 26, 94, 14}, "RR ms", TFT_WHITE, tft_ui::panel, 1);
   for (size_t i = 0; i < kSensorCount; ++i) {
-    const int y = row_y(i);
-    lcd.setTextColor(TFT_WHITE, TFT_BLACK);
-    char name[16];
-    snprintf(name, sizeof(name), "%.15s", kSensors[i].label);
-    lcd.drawString(name, 8, y + 4, 1);
-    lcd.fillRect(8, 49 + (i + 1) * kRowHeight, 304, 1, kPanel);
+    const auto r = tft_ui::row(i, kSensorCount);
+    text_box({5, r.y, 100, r.h - 1}, tft_ui::sensor_name(kSensors[i].label),
+             TFT_WHITE, TFT_BLACK, 1, true);
+    lcd.fillRect(2, r.y + r.h - 1, 316, 1, tft_ui::panel);
+  }
+  lcd.fillRect(0, 140, 320, 20, tft_ui::panel);
+  // Stage F: all six controls are visual only. No selection until a saved event.
+  for (int i = 0; i < 6; ++i) {
+    const auto b = tft_ui::button(i);
+    const auto ink = tft_ui::accents[i];
+    const uint16_t tint = (ink & 0xc718) >> 3;
+    lcd.fillRect(b.x, b.y, b.w, b.h, tint);
+    lcd.drawRect(b.x, b.y, b.w, b.h, (ink & 0xf7de) >> 1);
+    text_box(b, tft_ui::buttons[i], ink, tint, 2);
   }
 }
 
 void render(const State& snapshot) {
   static Field link[kSensorCount], bpm[kSensorCount], rr[kSensorCount];
-  static Field timer, output, lost, cut;
-#ifndef HR_EVENT_PROBE
-  static Field heap, errors;
-#endif
+  static Field status, timer, output, message;
   const int64_t now = esp_timer_get_time();
   char buf[32];
   const unsigned sec = (now - start) / 1000000;
   const auto& recorder = snapshot.recorder;
   const bool ready = recorder.startup == hrlog::Startup::Ready;
-  if (ready) {
-    snprintf(buf, sizeof(buf), "%s %02u:%02u:%02u", recorder.title(),
-             sec / 3600, sec / 60 % 60, sec % 60);
-  }
   const bool error = !ready || recorder.no_output();
-  const bool warn = strcmp(recorder.title(), "WARN") == 0;
-  timer.draw(8, 7, 210, 2, error ? TFT_RED : warn ? TFT_YELLOW : kAccent,
-             ready ? buf : recorder.title());
-  output.draw(232, 10, 84, 1, TFT_WHITE, recorder.output());
+  const bool warn = !strcmp(recorder.title(), "WARN");
+  const auto ink = recorder.startup == hrlog::Startup::Init ? tft_ui::muted :
+                   error ? tft_ui::error : warn ? tft_ui::warn : tft_ui::live;
+  if (status.color != ink) lcd.fillCircle(7, 12, 4, ink);
+  status.draw({15, 0, 69, 26}, recorder.title(), ink, 2);
+  snprintf(buf, sizeof(buf), "%02u:%02u:%02u", sec / 3600, sec / 60 % 60, sec % 60);
+  timer.draw({84, 0, 112, 26}, buf, TFT_WHITE, 2);
+  output.draw({196, 0, 124, 26}, recorder.output(), TFT_WHITE, 2);
   for (size_t i = 0; i < kSensorCount; ++i) {
     const Row& r = snapshot.rows[i];
-    const int y = row_y(i);
+    const auto box = tft_ui::row(i, kSensorCount);
+    const int y = box.y, h = box.h - 1;
     const bool valid = r.fresh(now) && r.hr;
-    const char* label = r.label(now);
-    link[i].draw(103, y + 4, 54, 1, !r.online ? kMuted : valid ? kAccent : TFT_YELLOW, label);
-    snprintf(buf, sizeof(buf), "%u", r.hr);
-    bpm[i].draw(163, y, 66, 2, valid ? TFT_WHITE : kMuted, valid ? buf : "--");
     const bool show_rr = r.show_rr(now);
+    link[i].draw({106, y, 56, h}, r.label(now),
+                 !r.online ? tft_ui::muted : valid ? tft_ui::live : tft_ui::warn, 2);
+    snprintf(buf, sizeof(buf), "%u", r.hr);
+    bpm[i].draw({162, y, 64, h}, valid ? buf : "--", valid ? TFT_WHITE : tft_ui::muted, 3);
     snprintf(buf, sizeof(buf), "%u", r.rr);
-    rr[i].draw(237, y, 72, 2, show_rr ? kAccent : kMuted, show_rr ? buf : "--");
+    rr[i].draw({226, y, 94, h}, show_rr ? buf : "--", show_rr ? tft_ui::rr : tft_ui::muted, 3);
   }
-  const auto stats = ble_central::stats();
-  auto counter = [&](Field& field, int x, int y, const char* name, unsigned n) {
-    snprintf(buf, sizeof(buf), "%s %u", name, n);
-    field.draw(x, y, 150, 1, n ? TFT_YELLOW : kMuted, buf);
-  };
-  counter(lost, 8, 196, "Queue drops", stats.queue_dropped);
-  counter(cut, 164, 196, "Truncated", stats.truncated);
+
 #ifdef HR_EVENT_PROBE
   static hrlog::EventProbe probe;
-  static Field progress;
   static uint64_t last_report = 0;
   const uint64_t ms = now / 1000;
   const bool finished = probe.done();
@@ -120,17 +128,24 @@ void render(const State& snapshot) {
     probe.poll(ms, storage::events_available(), storage::submit_event, storage::receive_event);
   }
   snprintf(buf, sizeof(buf), "EV %u/100 %s", probe.saved(), probe.status());
-  progress.draw(8, 217, 304, 1, probe.done() && probe.saved() != probe.count ?
-                TFT_RED : kAccent, buf);
+  message.draw({4, 140, 312, 20}, buf, probe.done() && probe.saved() != probe.count ?
+               tft_ui::error : tft_ui::live, 2, tft_ui::panel);
   if ((!finished && probe.done()) || (before != probe.saved() && probe.saved() % 10 == 0) ||
       ms - last_report >= 5000) {
     storage::log_event("# event_probe: %s", buf);
     last_report = ms;
   }
 #else
-  counter(errors, 8, 217, "Parse errors", snapshot.errors);
-  snprintf(buf, sizeof(buf), "Free heap %u KiB", unsigned(ESP.getFreeHeap() / 1024));
-  heap.draw(164, 217, 150, 1, TFT_WHITE, buf);
+  const bool stopped = ready && recorder.no_output();
+  const bool no_card = recorder.sd == hrlog::SdState::Unavailable;
+  const bool markers_off = ready && !storage::events_available();
+  const char* notice = stopped ? "NOT RECORDING" :
+                       !markers_off ? "Events: 00" :
+                       no_card ? "NO SD - MARKERS OFF" :
+                       recorder.sd != hrlog::SdState::Active ? "USB ONLY - MARKERS OFF" :
+                       "MARKERS OFF";
+  message.draw({4, 140, 312, 20}, notice, stopped ? tft_ui::error :
+               markers_off ? tft_ui::warn : TFT_WHITE, 2, tft_ui::panel);
 #endif
 }
 
@@ -201,9 +216,8 @@ void startup(hrlog::Startup phase) {
   portEXIT_CRITICAL(&mux);
 }
 
-void status(uint32_t errors, const hrlog::RecordingStats& stats) {
+void status(const hrlog::RecordingStats& stats) {
   portENTER_CRITICAL(&mux);
-  state.errors = errors;
   state.recorder.update(stats);
   portEXIT_CRITICAL(&mux);
 }
