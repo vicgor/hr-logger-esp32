@@ -7,7 +7,6 @@
 #include <esp_timer.h>
 #include <cstring>
 #include <atomic>
-#include <utility>
 #ifdef HR_TOUCH_PROBE
 #include "touch_gpio.h"
 #include "touch_probe.h"
@@ -27,20 +26,19 @@ using hrlog::Row;
 struct Metrics {
   hrlog::Recorder recorder;
   tft_ui::Loss loss;
+  bool events_available;
 };
 
 // One status producer (setup, then hr_writer), one display consumer.
 // Rotate buffers so neither formatting nor copying metrics holds the row mux.
 Metrics buffers[3]{};
-Metrics* staging = &buffers[0];
-Metrics* published = &buffers[1];
-Metrics* displayed = &buffers[2];
-bool updated = false;
+uint8_t staging = 1;
+uint8_t displayed = 0;
 
 struct State {
   Row rows[kSensorCount];
   hrlog::Startup phase{};
-  Metrics* metrics = nullptr;
+  uint8_t published = 0;
 };
 State state{};
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -114,7 +112,7 @@ void render(const State& snapshot) {
   const int64_t now = esp_timer_get_time();
   char buf[32];
   const unsigned sec = (now - start) / 1000000;
-  const auto& metrics = *snapshot.metrics;
+  const auto& metrics = buffers[snapshot.published];
   auto recorder = metrics.recorder;
   recorder.startup = snapshot.phase;
   const bool ready = recorder.startup == hrlog::Startup::Ready;
@@ -148,7 +146,7 @@ void render(const State& snapshot) {
   const bool finished = probe.done();
   const unsigned before = probe.saved();
   if (ready) {
-    probe.poll(ms, storage::events_available(), storage::submit_event, storage::receive_event);
+    probe.poll(ms, metrics.events_available, storage::submit_event, storage::receive_event);
   }
   snprintf(buf, sizeof(buf), "EV %u/100 %s", probe.saved(), probe.status());
   message.draw(tft_ui::message_box(), buf, probe.done() && probe.saved() != probe.count ?
@@ -159,7 +157,7 @@ void render(const State& snapshot) {
     last_report = ms;
   }
 #else
-  const auto line = tft_ui::notice(recorder, storage::events_available(), metrics.loss);
+  const auto line = tft_ui::notice(recorder, metrics.events_available, metrics.loss);
   message.draw(tft_ui::message_box(), line.text, line.color, 2, tft_ui::panel);
 #endif
 }
@@ -191,13 +189,9 @@ void display_task(void*) {
     last_frame = now;
 #endif
     portENTER_CRITICAL(&mux);
-    if (updated) {
-      std::swap(published, displayed);
-      updated = false;
-    }
-    State snapshot = state;
+    const State snapshot = state;
+    displayed = snapshot.published;
     portEXIT_CRITICAL(&mux);
-    snapshot.metrics = displayed;
     render(snapshot);
     stack_free.store(uxTaskGetStackHighWaterMark(nullptr), std::memory_order_relaxed);
 #ifndef HR_TOUCH_PROBE
@@ -238,11 +232,17 @@ void startup(hrlog::Startup phase) {
 
 void status(const hrlog::RecordingStats& stats, uint32_t parse_errors) {
   const auto ble = ble_central::stats();
-  staging->recorder.update(stats);
-  staging->loss = {ble.queue_dropped, ble.truncated, parse_errors};
+  auto& next = buffers[staging];
+  next.recorder.update(stats);
+  next.loss = {ble.queue_dropped, ble.truncated, parse_errors};
+  next.events_available = storage::events_available();
   portENTER_CRITICAL(&mux);
-  std::swap(staging, published);
-  updated = true;
+  state.published = staging;
+  const auto pinned = displayed;
   portEXIT_CRITICAL(&mux);
+  // Until the next publish, the reader can pin only the old or the new slot.
+  do {
+    staging = (staging + 1) % 3;
+  } while (staging == pinned);
 }
 }  // namespace dashboard
