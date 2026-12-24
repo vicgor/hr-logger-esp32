@@ -82,6 +82,19 @@ void delayed_rejection_preserves_history() {
   TEST_ASSERT_TRUE(model.activity() == EventKind::Walk);
 }
 
+void unknown_result_blocks_session() {
+  EventModel model;
+  EventRequest request{};
+  TEST_ASSERT_TRUE(model.begin(EventKind::Walk, 100, request));
+  TEST_ASSERT_TRUE(model.finish(request.attempt, static_cast<EventResult>(255)));
+  TEST_ASSERT_TRUE(model.blocked());
+  TEST_ASSERT_FALSE(model.pending());
+  TEST_ASSERT_TRUE(model.failed() == 1);
+  TEST_ASSERT_TRUE(model.saved() == 0);
+  TEST_ASSERT_TRUE(model.activity() == EventKind::None);
+  TEST_ASSERT_FALSE(model.begin(EventKind::Rest, 500, request));
+}
+
 void uncertain_write() {
   EventModel model;
   EventRequest request{};
@@ -106,6 +119,7 @@ int main() {
   RUN_TEST(delayed_success);
   RUN_TEST(rejection_and_retry);
   RUN_TEST(delayed_rejection_preserves_history);
+  RUN_TEST(unknown_result_blocks_session);
   RUN_TEST(uncertain_write);
   return UNITY_END();
 }

@@ -21,6 +21,8 @@ inline const char* event_name(EventKind kind) {
 
 struct EventRequest {
   EventKind kind;
+  // First contact in esp_timer milliseconds since boot, not since session start.
+  // Session time in microseconds = contact_ms * 1000 - session_start_us.
   uint64_t contact_ms;
   uint64_t seq;
   uint64_t attempt;
